@@ -14,7 +14,8 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800;900&family=Poppins:wght@400;500;600;700;800;900&display=swap"
         rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- ScholarDoc Laravel + MySQL API Client -->
+    <script src="/js/laravel-client.js?v=1"></script>
 
     <style>
         /* ════════════════════════════════════════════════════════
@@ -2888,26 +2889,18 @@
         }
 
         async function fetchActiveScholarsFromDB() {
-            // Tier 1: Fast Supabase REST exact count (HEAD request with Prefer: count=exact)
+            // Tier 1: Laravel + MySQL backend stats endpoint
             try {
-                const res = await fetch(`${SG_CONFIG.url}/rest/v1/student_grantees?select=id`, {
-                    method: 'HEAD',
-                    headers: {
-                        'apikey': SG_CONFIG.key,
-                        'Authorization': `Bearer ${SG_CONFIG.key}`,
-                        'Prefer': 'count=exact'
-                    }
-                });
-                const range = res.headers.get('content-range');
-                if (range && range.includes('/')) {
-                    const count = parseInt(range.split('/')[1], 10);
-                    if (!isNaN(count)) return count;
+                const res = await fetch('/api/public/stats');
+                if (res.ok) {
+                    const data = await res.json();
+                    if (typeof data.activeScholars === 'number') return data.activeScholars;
                 }
             } catch (err) {
-                console.warn('[ActiveScholars] REST fetch notice:', err);
+                console.warn('[ActiveScholars] API fetch notice:', err);
             }
 
-            // Tier 2: Supabase JS Client exact count
+            // Tier 2: Laravel compat client exact count
             try {
                 if (window.supabase) {
                     const client = window._landingSupabase || window.supabase.createClient(SG_CONFIG.url, SG_CONFIG.key, {
@@ -2920,17 +2913,8 @@
                     if (!error && typeof count === 'number') return count;
                 }
             } catch (err) {
-                console.warn('[ActiveScholars] Supabase client notice:', err);
+                console.warn('[ActiveScholars] Client notice:', err);
             }
-
-            // Tier 3: Local/Vercel unified backend endpoint fallback
-            try {
-                const res = await fetch('/api/public/stats');
-                if (res.ok) {
-                    const data = await res.json();
-                    if (typeof data.activeScholars === 'number') return data.activeScholars;
-                }
-            } catch (_) {}
 
             return null;
         }
@@ -3212,23 +3196,20 @@
         }
 
         async function fetchScholarshipsFromDB() {
-            // Tier 1: Direct Supabase REST API
+            // Tier 1: Laravel + MySQL backend API
             try {
-                const res = await fetch(`${SG_CONFIG.url}/rest/v1/scholarships?select=*&order=name.asc`, {
-                    headers: {
-                        'apikey': SG_CONFIG.key,
-                        'Authorization': `Bearer ${SG_CONFIG.key}`
-                    }
-                });
+                const res = await fetch('/api/public/scholarships');
                 if (res.ok) {
-                    const data = await res.json();
-                    if (Array.isArray(data) && data.length > 0) return data;
+                    const json = await res.json();
+                    if (json.success && Array.isArray(json.scholarships) && json.scholarships.length > 0) {
+                        return json.scholarships;
+                    }
                 }
             } catch (e) {
-                console.warn('[Landing Scholarships] REST fetch notice:', e);
+                console.warn('[Landing Scholarships] API fetch notice:', e);
             }
 
-            // Tier 2: Supabase JS Client
+            // Tier 2: Laravel compat client
             try {
                 if (window.supabase) {
                     const client = window._landingSupabase || window.supabase.createClient(SG_CONFIG.url, SG_CONFIG.key, {
@@ -3239,19 +3220,8 @@
                     if (!error && Array.isArray(data) && data.length > 0) return data;
                 }
             } catch (e) {
-                console.warn('[Landing Scholarships] Supabase SDK notice:', e);
+                console.warn('[Landing Scholarships] Client notice:', e);
             }
-
-            // Tier 3: Local/Vercel Backend API Fallback
-            try {
-                const res = await fetch('/api/public/scholarships');
-                if (res.ok) {
-                    const json = await res.json();
-                    if (json.success && Array.isArray(json.scholarships) && json.scholarships.length > 0) {
-                        return json.scholarships;
-                    }
-                }
-            } catch (_) {}
 
             return null;
         }

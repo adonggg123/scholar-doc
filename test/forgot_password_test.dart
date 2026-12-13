@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import 'package:tesdoc_project/screens/auth/forgot_password_screen.dart';
 import 'package:tesdoc_project/screens/auth/login_screen.dart';
 import 'package:tesdoc_project/services/auth_service.dart';

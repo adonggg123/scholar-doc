@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import '../config/api_config.dart';
 
 /// Service responsible for managing SMS communications in ScholarDoc.

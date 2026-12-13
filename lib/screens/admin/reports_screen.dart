@@ -3,7 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/theme_provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import '../../services/auth_service.dart';
 import '../../services/report_service.dart';
 import '../../utils/pdf_generator.dart';

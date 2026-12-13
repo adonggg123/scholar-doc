@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import '../config/api_config.dart';
 
 /// Represents an academic term (Academic Year and Semester).

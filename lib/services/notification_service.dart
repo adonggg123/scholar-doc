@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import 'sms_service.dart';
 
 class NotificationService {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/theme_provider.dart';
 import '../../services/auth_service.dart';
@@ -758,7 +758,7 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
               Divider(height: 20),
               _buildDiagRow('Auth Email', user?.email ?? 'N/A'),
               Divider(height: 20),
-              _buildDiagRow('Provider', 'supabase'),
+              _buildDiagRow('Provider', 'laravel + mysql'),
             ],
           ),
         ),

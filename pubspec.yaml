@@ -51,7 +51,6 @@ dependencies:
   crypto: ^3.0.6
   path_provider: ^2.1.5
   csv: ^7.1.1
-  supabase_flutter: ^2.14.2
   flutter_tesseract_ocr: ^0.4.31
   signature: ^6.3.0
   archive: ^3.6.1

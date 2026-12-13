@@ -1,5 +1,5 @@
 // ignore_for_file: avoid_print
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 
 import 'notification_service.dart';
 

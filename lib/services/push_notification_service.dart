@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import '../firebase_options.dart';
 import 'announcement_service.dart';
 import '../screens/dashboard/widgets/announcement_detail_dialog.dart';
@@ -460,23 +460,13 @@ class PushNotificationService {
     String? studentId,
   }) async {
     try {
-      final uuidRegex = RegExp(
-        r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-      );
-      String? validUserId;
-      if (uuidRegex.hasMatch(userId)) {
-        validUserId = userId;
-      } else {
-        final currentAuthUid = _supabase.auth.currentUser?.id;
-        if (currentAuthUid != null && uuidRegex.hasMatch(currentAuthUid)) {
-          validUserId = currentAuthUid;
-          studentId ??= userId;
-        }
-      }
+      final String validUserId = userId.trim().isNotEmpty
+          ? userId.trim()
+          : (_supabase.auth.currentUser?.id ?? '');
 
-      if (validUserId == null) {
+      if (validUserId.isEmpty) {
         debugPrint(
-          'ScholarDoc Push: Skipping token upsert - userId ($userId) is not a valid UUID',
+          'ScholarDoc Push: Skipping token upsert - missing userId',
         );
         return;
       }

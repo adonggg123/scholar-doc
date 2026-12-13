@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import 'package:tesdoc_project/screens/profile/change_password_screen.dart';
 import 'package:tesdoc_project/screens/profile/profile_screen.dart';
 import 'package:tesdoc_project/services/auth_service.dart';

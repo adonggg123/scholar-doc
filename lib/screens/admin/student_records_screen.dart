@@ -6,7 +6,7 @@ import '../../theme/theme_provider.dart';
 import '../../services/auth_service.dart';
 import '../../services/audit_service.dart';
 import '../../services/notification_service.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import 'package:intl/intl.dart';
 
 class StudentRecordsScreen extends StatefulWidget {

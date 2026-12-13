@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tesdoc_project/services/laravel_backend.dart';
 import '../../services/auth_service.dart';
 import '../../services/push_notification_service.dart';
 import '../main_layout.dart';

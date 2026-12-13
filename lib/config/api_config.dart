@@ -7,10 +7,10 @@ import 'package:http/http.dart' as http;
 class ApiConfig {
   ApiConfig._();
 
-  /// Default production URL for ScholarDoc on Vercel.
+  /// Default production URL for the ScholarDoc Laravel + MySQL backend.
   /// Can be overridden at build time via:
-  /// `flutter build apk --dart-define=API_URL=https://scholar-doc-new.vercel.app`
-  static const String defaultProductionUrl = 'https://scholar-doc-new.vercel.app';
+  /// `flutter build apk --dart-define=API_URL=https://your-laravel-domain.com`
+  static const String defaultProductionUrl = 'http://192.168.0.107:8080';
 
   /// Optional override passed via compiler flag: --dart-define=API_URL=...
   static const String _envUrl = String.fromEnvironment('API_URL', defaultValue: '');
@@ -39,11 +39,14 @@ class ApiConfig {
     try {
       if (defaultTargetPlatform == TargetPlatform.android) {
         return [
-          'http://127.0.0.1:8080',       // Physical device via adb reverse tcp:8080 tcp:8080
-          'http://192.168.0.107:8080',   // Active Host PC Wi-Fi LAN IP
-          'http://10.0.2.2:8080',        // Android Emulator loopback
-          defaultProductionUrl,          // Production Vercel cloud (works over cellular and any Wi-Fi)
+          'http://127.0.0.1:8080',       // Physical device via adb reverse tcp:8080 tcp:8080 (Laravel)
+          'http://127.0.0.1:8000',       // Physical device via adb reverse tcp:8000 tcp:8000 (php artisan serve default)
+          'http://192.168.0.107:8080',   // Active Host PC Wi-Fi LAN IP (port 8080)
+          'http://192.168.0.107:8000',   // Active Host PC Wi-Fi LAN IP (port 8000)
+          'http://10.0.2.2:8080',        // Android Emulator loopback (port 8080)
+          'http://10.0.2.2:8000',        // Android Emulator loopback (port 8000)
           'http://192.168.254.104:8080', // Alternative Host PC LAN IP
+          defaultProductionUrl,
         ];
       }
     } catch (_) {}
@@ -51,9 +54,11 @@ class ApiConfig {
     return [
       'http://localhost:8080',
       'http://127.0.0.1:8080',
+      'http://localhost:8000',
+      'http://127.0.0.1:8000',
       'http://192.168.0.107:8080',
-      defaultProductionUrl,
       'http://192.168.254.104:8080',
+      defaultProductionUrl,
     ];
   }
 

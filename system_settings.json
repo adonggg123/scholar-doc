@@ -1,35 +1,35 @@
 {
-  "academicYear": "2026-2027",
-  "semester": "1st Semester",
-  "updated_at": "2026-12-01T00:49:21.717Z",
-  "appearance": {
-    "themeMode": "light",
-    "systemDefaultMode": "light",
-    "highContrast": false,
-    "allowUserOverride": true,
-    "banners": [
-      {
-        "id": "banner_1",
-        "imageUrl": "assets/Slide_image1.jpg",
-        "order": 1,
-        "active": true,
-        "createdAt": "2026-11-05T06:52:07.045Z"
-      },
-      {
-        "id": "banner_2",
-        "imageUrl": "assets/Slide_image2.jpg",
-        "order": 2,
-        "active": true,
-        "createdAt": "2026-11-05T06:52:07.045Z"
-      },
-      {
-        "id": "banner_3",
-        "imageUrl": "assets/slide_image3.jpg",
-        "order": 3,
-        "active": true,
-        "createdAt": "2026-11-05T06:52:07.045Z"
-      }
-    ]
-  },
-  "term_updated_at": "2026-12-01T00:49:21.703Z"
+    "academicYear": "2026-2027",
+    "semester": "1st Semester",
+    "updated_at": "2026-12-13T14:21:29.110Z",
+    "appearance": {
+        "themeMode": "light",
+        "systemDefaultMode": "light",
+        "highContrast": false,
+        "allowUserOverride": true,
+        "banners": [
+            {
+                "id": "banner_1",
+                "imageUrl": "assets/Slide_image1.jpg",
+                "order": 1,
+                "active": true,
+                "createdAt": "2026-11-05T06:52:07.045Z"
+            },
+            {
+                "id": "banner_2",
+                "imageUrl": "assets/Slide_image2.jpg",
+                "order": 2,
+                "active": true,
+                "createdAt": "2026-11-05T06:52:07.045Z"
+            },
+            {
+                "id": "banner_3",
+                "imageUrl": "assets/slide_image3.jpg",
+                "order": 3,
+                "active": true,
+                "createdAt": "2026-11-05T06:52:07.045Z"
+            }
+        ]
+    },
+    "term_updated_at": "2026-12-13T14:21:29.110Z"
 }
