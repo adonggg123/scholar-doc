@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\AutoVerificationService;
 use App\Services\FirebasePushService;
 use App\Services\SchemaRegistry;
 use App\Services\SemaphoreSmsService;
+use App\Services\SuperAdminSubmissionNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -342,6 +344,16 @@ class CompatDbController extends Controller
             if (empty($prepared)) {
                 continue;
             }
+            if ($table === 'notifications') {
+                $dedup = SuperAdminSubmissionNotificationService::prepareOrDeduplicate($prepared);
+                if ($dedup['duplicate'] && $dedup['existing']) {
+                    $inserted[] = SchemaRegistry::serializeRow($table, $dedup['existing']);
+                    continue;
+                }
+                $prepared = $dedup['prepared'];
+            } elseif ($table === 'student_grantees') {
+                $prepared = AutoVerificationService::applyAutoVerification($prepared, null);
+            }
             DB::table($table)->insert($prepared);
 
             $pkVal = $prepared[$pk] ?? null;
@@ -388,6 +400,9 @@ class CompatDbController extends Controller
             if ($existing) {
                 $updateData = SchemaRegistry::prepareWritePayload($table, $row, false);
                 unset($updateData[$pk]);
+                if ($table === 'student_grantees') {
+                    $updateData = AutoVerificationService::applyAutoVerification($updateData, $existing);
+                }
                 if (!empty($updateData)) {
                     DB::table($table)->where($pk, $existing->{$pk})->update($updateData);
                 }
@@ -396,6 +411,9 @@ class CompatDbController extends Controller
                 $affected[] = $serialized;
                 SchemaRegistry::recordRealtimeEvent($table, 'UPDATE', (string) $existing->{$pk}, $serialized);
             } else {
+                if ($table === 'student_grantees') {
+                    $prepared = AutoVerificationService::applyAutoVerification($prepared, null);
+                }
                 DB::table($table)->insert($prepared);
                 $pkVal = $prepared[$pk] ?? null;
                 $fresh = $pkVal !== null ? DB::table($table)->where($pk, $pkVal)->first() : null;
@@ -433,7 +451,14 @@ class CompatDbController extends Controller
         }
 
         $pkValues = $beforeRows->pluck($pk)->all();
-        DB::table($table)->whereIn($pk, $pkValues)->update($updateData);
+        if ($table === 'student_grantees') {
+            foreach ($beforeRows as $beforeRow) {
+                $rowUpdate = AutoVerificationService::applyAutoVerification($updateData, $beforeRow);
+                DB::table($table)->where($pk, $beforeRow->{$pk})->update($rowUpdate);
+            }
+        } else {
+            DB::table($table)->whereIn($pk, $pkValues)->update($updateData);
+        }
 
         $afterRows = DB::table($table)->whereIn($pk, $pkValues)->get();
         $serialized = [];

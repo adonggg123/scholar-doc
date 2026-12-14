@@ -477,7 +477,7 @@
                 <div style="text-align: center;">
                     <div id="summary-skipped" style="font-size: 20px; font-weight: 800; color: #fbbf24;">0</div>
                     <div style="font-size: 11px; color: #94a3b8; font-weight: 600; text-transform: uppercase;">
-                        Duplicates (Skipped)</div>
+                        Duplicates (Moved to Form 3)</div>
                 </div>
                 <div id="summary-conflicts-container" style="text-align: center;">
                     <div id="summary-conflicts" style="font-size: 20px; font-weight: 800; color: #ef4444;">0</div>
@@ -493,7 +493,7 @@
         </div>
         <div id="import-conflict-alert" class="hidden" style="margin-top: 14px; padding: 10px 14px; border-radius: 12px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); color: #fca5a5; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 8px;">
             <i class="icon-alert-triangle" style="color: #ef4444; font-size: 16px;"></i>
-            <span id="import-conflict-alert-text">Warning: Students already registered under another scholarship were detected and flagged.</span>
+            <span id="import-conflict-alert-text">Notice: Students already registered under another scholarship were detected and automatically moved to Annex 5 – Form 3.</span>
         </div>
     </div>
 
@@ -755,9 +755,9 @@
                         <i class="icon-user-plus" style="font-size: 13px;"></i> Add Grantee
                     </button>
                     <button id="btn-move-all-duplicates" class="hidden"
-                        title="Move all detected duplicate records to Student Exist table"
-                        style="background: linear-gradient(135deg, #ef4444, #dc2626); color: white; border: none; padding: 6px 14px; border-radius: 12px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(239, 68, 68, 0.25); transition: all 0.2s ease;">
-                        <i class="icon-arrow-right" style="font-size: 12px;"></i> Move All Duplicates to Student Exist
+                        title="Move all detected duplicate records to Annex 5 – Form 3 table"
+                        style="background: linear-gradient(135deg, #FF8F00, #E65100); color: white; border: none; padding: 6px 14px; border-radius: 12px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(230, 81, 0, 0.25); transition: all 0.2s ease;">
+                        <i class="icon-arrow-right" style="font-size: 12px;"></i> Move All Duplicates to Form 3
                     </button>
                     <div id="step2-term-indicator"
                         style="font-size: 11px; font-weight: 700; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 5px;">
@@ -984,10 +984,6 @@
                     <i class="icon-file-text"></i> Annex 5 - Form 3 (Not Included Students)
                     <span id="sa-badge-form3-count" class="annex-tab-badge">0</span>
                 </button>
-                <button id="sa-tab-btn-exist" class="annex-tab-btn">
-                    <i class="icon-user-x" style="color: #ef4444;"></i> Student Exist (Duplicates)
-                    <span id="sa-badge-exist-count" class="annex-tab-badge" style="background: rgba(239, 68, 68, 0.15); color: #dc2626;">0</span>
-                </button>
             </div>
             <!-- Right: Consolidated Export to Excel Action -->
             <div style="display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 14px;">
@@ -1123,67 +1119,6 @@
                 </table>
             </div>
         </div>
-
-        <!-- Tab 3: Student Exist (Duplicates) Content -->
-        <div id="sa-tab-pane-exist" style="display: none; padding: 20px 24px;">
-            <!-- Student Exist Control Bar -->
-            <div
-                style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 16px;">
-                <div
-                    style="display: flex; align-items: center; gap: 12px; flex: 1; max-width: 450px; position: relative;">
-                    <i class="icon-search"
-                        style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #dc2626; font-size: 15px;"></i>
-                    <input type="text" id="sa-search-exist"
-                        placeholder="Search duplicate grantees by name, ID, or reason..."
-                        style="width: 100%; padding: 10px 14px 10px 38px; border: 1px solid var(--border-color); border-radius: 12px; outline: none; background: rgba(0,0,0,0.01); font-size: 12px;">
-                </div>
-                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-                    <div
-                        style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; background: rgba(239,68,68,0.1); border-radius: 20px; font-size: 12px; font-weight: 700; color: #dc2626;">
-                        <i class="icon-alert-circle" style="font-size: 14px;"></i> <span id="sa-stat-exist-count">0 Duplicate Grantees</span>
-                    </div>
-                    <button id="sa-btn-export-exist-top" title="Export Student Exist duplicates to Excel (.xlsx)"
-                        style="background: linear-gradient(135deg, #ef4444, #dc2626); color: white; border: none; padding: 9px 18px; border-radius: 12px; font-weight: 700; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; box-shadow: 0 2px 8px rgba(239,68,68,0.25); transition: all 0.2s ease;">
-                        <i class="icon-file-text" style="font-size: 15px;"></i> Export to Excel (.xlsx)
-                    </button>
-                    <button id="sa-btn-clear-exist" title="Clear all duplicate records in Student Exist"
-                        style="background: rgba(148, 163, 184, 0.12); color: #64748b; border: 1px solid var(--border-color); padding: 9px 14px; border-radius: 12px; font-weight: 700; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s ease;">
-                        <i class="icon-trash-2" style="font-size: 14px;"></i> Clear Data
-                    </button>
-                </div>
-            </div>
-
-            <!-- Student Exist Table -->
-            <div class="annex-table-wrap"
-                style="border: 1px solid var(--border-color); border-radius: 12px; overflow-x: auto;">
-                <table class="annex-table" id="sa-table-exist">
-                    <thead>
-                        <tr>
-                            <th style="width: 45px;">#</th>
-                            <th>Student ID</th>
-                            <th>Student Name</th>
-                            <th>Course</th>
-                            <th>Batch</th>
-                            <th>Exist / Duplicate Reason</th>
-                            <th style="text-align: center; width: 160px;">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="sa-tbody-exist">
-                        <tr>
-                            <td colspan="7" style="text-align: center; padding: 40px 20px; color: var(--text-secondary);">
-                                <div style="display: flex; flex-direction: column; align-items: center; gap: 10px;">
-                                    <i class="icon-user-check" style="font-size: 34px; color: #cbd5e1;"></i>
-                                    <span style="font-size: 13px; font-weight: 700; color: var(--text-primary);">No duplicate records in Student Exist</span>
-                                    <span style="font-size: 12px; color: var(--text-secondary); max-width: 320px; line-height: 1.4;">Use the "Move" action in the New Grantees Master List above to place duplicate students here.</span>
-                                </div>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-
     </div>
 </div>
 

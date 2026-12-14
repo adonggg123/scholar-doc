@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\AutoVerificationService;
 use App\Services\SchemaRegistry;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -64,6 +65,7 @@ class ScholarResourceController extends Controller
     public function createStudent(Request $request): JsonResponse
     {
         $prepared = SchemaRegistry::prepareWritePayload('student_grantees', $request->all(), true);
+        $prepared = AutoVerificationService::applyAutoVerification($prepared, null);
         DB::table('student_grantees')->insert($prepared);
         $fresh = DB::table('student_grantees')->where('id', $prepared['id'])->first();
         $ser = SchemaRegistry::serializeRow('student_grantees', $fresh ?: $prepared);
@@ -100,6 +102,7 @@ class ScholarResourceController extends Controller
 
         $updateData = SchemaRegistry::prepareWritePayload('student_grantees', $payload, false);
         unset($updateData['id']);
+        $updateData = AutoVerificationService::applyAutoVerification($updateData, $existing);
 
         if (!empty($updateData)) {
             DB::table('student_grantees')->where('id', $existing->id)->update($updateData);

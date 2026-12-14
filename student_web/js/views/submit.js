@@ -1175,6 +1175,24 @@ async function commitFinalSubmission() {
             ...existingDocs,
             saNumber: state.saNumber,
             sa_number: state.saNumber,
+            saVerificationStatus: 'Verified',
+            sa_verification_status: 'Verified',
+            idValidationStatus: 'Verified',
+            id_validation_status: 'Verified',
+            corValidationStatus: 'Verified',
+            cor_validation_status: 'Verified',
+            saAdminConfirmed: false,
+            sa_admin_confirmed: false,
+            saConfirmedAt: null,
+            sa_confirmed_at: null,
+            saConfirmedBy: null,
+            sa_confirmed_by: null,
+            idAdminConfirmed: false,
+            id_admin_confirmed: false,
+            idConfirmedAt: null,
+            id_confirmed_at: null,
+            idConfirmedBy: null,
+            id_confirmed_by: null,
             academicYear: activeTerm.academicYear,
             semester: activeTerm.semester,
             submittedAt: nowIso,
@@ -1204,13 +1222,13 @@ async function commitFinalSubmission() {
         };
 
         const payload = {
-            status: 'Pending',
+            status: 'Verified',
             saNumber: state.saNumber,
             sa_number: state.saNumber,
-            saVerificationStatus: 'Pending',
-            sa_verification_status: 'Pending',
-            idValidationStatus: 'Pending',
-            id_validation_status: 'Pending',
+            saVerificationStatus: 'Verified',
+            sa_verification_status: 'Verified',
+            idValidationStatus: 'Verified',
+            id_validation_status: 'Verified',
             submissionPdfUrl: pdfUrl,
             submission_pdf_url: pdfUrl,
             submissionPdfName: state.compiledPdfName,
@@ -1257,37 +1275,26 @@ async function commitFinalSubmission() {
             studentId: studentNo
         });
 
-        // 5. Dispatch Student, Superadmin, and Admin Notifications (+ Student SMS)
+        // 5. Dispatch Student, Superadmin (single consolidated requirement alert), and Admin Notifications (+ Student SMS)
         await NotificationService.sendNotification({
             studentId: uid,
-            title: 'Documents Submitted Successfully',
-            message: `Your scholarship documentary requirements for ${activeTerm.displayString} have been received and queued for verification.`,
+            title: 'Documents Verified & Submitted',
+            message: `Your scholarship documentary requirements for ${activeTerm.displayString} have been automatically verified and recorded for admin confirmation.`,
             type: 'success'
         });
 
+        const studentIdentifier = studentNo ? ` (${studentNo})` : '';
         await Promise.allSettled([
             NotificationService.sendNotification({
                 studentId: 'superadmin',
-                title: 'SA Number Submitted',
-                message: `${fullName} (${studentNo}) submitted Landbank SA Number (${formatMaskedSa(state.saNumber)}) for ${activeTerm.displayString}.`,
+                title: 'New Submission: Student Requirement Uploaded',
+                message: `${fullName}${studentIdentifier} uploaded scholarship requirements for ${activeTerm.displayString}.`,
                 type: 'info'
             }),
-            NotificationService.sendNotification({
-                studentId: 'superadmin',
-                title: 'ID Validation Submitted',
-                message: `${fullName} (${studentNo}) submitted verified Student ID & 3-Specimen Signature PDF for ${activeTerm.displayString}.`,
-                type: 'info'
-            }),
-            state.corUrl ? NotificationService.sendNotification({
-                studentId: 'superadmin',
-                title: 'Certificate of Registration (COR) Uploaded',
-                message: `${fullName} (${studentNo}) uploaded an AI-verified COR PDF for ${activeTerm.displayString}.`,
-                type: 'info'
-            }) : Promise.resolve(),
             NotificationService.sendNotification({
                 studentId: 'admin',
                 title: `New Submission: ${fullName}`,
-                message: `${fullName} (${studentNo}) submitted scholarship requirements for ${activeTerm.displayString}.`,
+                message: `${fullName}${studentIdentifier} submitted scholarship requirements for ${activeTerm.displayString}.`,
                 type: 'info'
             })
         ]);
@@ -1301,12 +1308,12 @@ async function commitFinalSubmission() {
                 phone,
                 eventType: 'submission_received',
                 title: 'Documents Submitted',
-                message: `ScholarDoc: Your documentary requirements for ${activeTerm.displayString} have been submitted and are now under review.`
+                message: `ScholarDoc: Your documentary requirements for ${activeTerm.displayString} have been automatically verified and recorded for admin confirmation.`
             });
         }
 
         await window.refreshStudentProfile?.();
-        window.showToast?.('Application Submitted!', `Your requirements for ${activeTerm.displayString} are now under evaluation.`, 'success');
+        window.showToast?.('Requirements Verified!', `Your requirements for ${activeTerm.displayString} are now automatically verified.`, 'success');
         window.loadView?.('status');
     } catch (err) {
         console.error('[Submit Application]', err);

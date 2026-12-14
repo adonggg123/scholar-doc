@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\FirebasePushService;
 use App\Services\SchemaRegistry;
 use App\Services\SemaphoreSmsService;
+use App\Services\SuperAdminSubmissionNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -209,6 +210,12 @@ class NotificationController extends Controller
     public function store(Request $request): JsonResponse
     {
         $prepared = SchemaRegistry::prepareWritePayload('notifications', $request->all(), true);
+        $dedup = SuperAdminSubmissionNotificationService::prepareOrDeduplicate($prepared);
+        if ($dedup['duplicate'] && $dedup['existing']) {
+            $row = SchemaRegistry::serializeRow('notifications', $dedup['existing']);
+            return response()->json(['success' => true, 'data' => $row, 'deduplicated' => true], 200);
+        }
+        $prepared = $dedup['prepared'];
         DB::table('notifications')->insert($prepared);
         $row = SchemaRegistry::serializeRow('notifications', $prepared);
         SchemaRegistry::recordRealtimeEvent('notifications', 'INSERT', $row['id'] ?? null, $row);

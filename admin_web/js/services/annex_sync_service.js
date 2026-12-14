@@ -272,17 +272,37 @@ export class AnnexSyncService {
     }
 
     /**
+     * Checks whether a Form 3 entry represents a duplicate/conflict non-inclusion entry
+     * that may coexist alongside Form 2.
+     */
+    static isExplicitDuplicateForm3Entry(item) {
+        if (!item) return false;
+        if (item.allowCoexistWithForm2 === true || item.movedFromStudentExist === true) return true;
+        const status = String(item.specialStatusReason || item.status || '').toLowerCase();
+        const remarks = String(item.remarks || '').toLowerCase();
+        return (
+            status.includes('duplicate') ||
+            status.includes('already') ||
+            status.includes('exist') ||
+            status.includes('conflict') ||
+            remarks.includes('duplicate') ||
+            remarks.includes('already registered') ||
+            remarks.includes('already exists') ||
+            remarks.includes('scholarship conflict')
+        );
+    }
+
+    /**
      * Strictly deduplicates records across Form 2, Form 3, and Needs Review Queue.
-     * Prevents any record from appearing in multiple lists simultaneously.
-     * Also excludes any student who exists in the Student Exist list or is flagged duplicate.
+     * Prevents any record from appearing in multiple lists simultaneously (except explicit duplicate Form 3 entries).
      * Uses dual-layer protection: unique key matching and deep isSameStudent comparison.
      */
-    static deduplicateLists(form2List = [], form3List = [], needsReviewList = [], studentExistList = []) {
+    static deduplicateLists(form2List = [], form3List = [], needsReviewList = []) {
         const seenKeys = new Set();
+        const seenForm3Keys = new Set();
         const cleanForm2 = [];
         const cleanForm3 = [];
         const cleanReview = [];
-        const existList = Array.isArray(studentExistList) ? studentExistList : [];
 
         // 1. Form 2: Included / Enrolled Grantees
         for (const item of (form2List || [])) {
@@ -304,17 +324,23 @@ export class AnnexSyncService {
             }
         }
 
-        // 2. Form 3: Not Included Grantees (Special statuses: Not enrolled, Dropped, Waived, LOA, Transferee, Graduated)
-        // Students that already exist (in Student Exist or flagged duplicate) must NOT be filled into Form 3
+        // 2. Form 3: Not Included Grantees (Special statuses: Not enrolled, Dropped, Waived, LOA, Transferee, Graduated, or duplicate entries)
         for (const item of (form3List || [])) {
             const key = this.getUniqueKey(item);
-            const isDuplicate = (key && seenKeys.has(key)) ||
-                cleanForm2.some(existing => this.isSameStudent(existing, item)) ||
+            const allowForm2Coexist = this.isExplicitDuplicateForm3Entry(item);
+            const overlapsForm2 = !allowForm2Coexist && (
+                (key && seenKeys.has(key)) ||
+                cleanForm2.some(existing => this.isSameStudent(existing, item))
+            );
+            const isDuplicate = overlapsForm2 ||
+                (key && seenForm3Keys.has(key)) ||
                 cleanForm3.some(existing => this.isSameStudent(existing, item)) ||
-                existList.some(existing => this.isSameStudent(existing, item)) ||
                 item.isDuplicate === true || item.grantee?.isDuplicate === true || item.matchedStudent?.isDuplicate === true;
             if (!isDuplicate) {
-                if (key) seenKeys.add(key);
+                if (key) {
+                    seenKeys.add(key);
+                    seenForm3Keys.add(key);
+                }
                 const itemCopy = { ...item };
                 const cleanSa = this.extractAuthenticSaNumber(itemCopy.matchedStudent, itemCopy.grantee);
                 if (itemCopy.grantee) {
@@ -356,7 +382,6 @@ export class AnnexSyncService {
     static saveVerifiedData({
         form2List,
         form3List,
-        studentExistList = [],
         needsReviewList,
         updatedBy = 'Admin',
         syncToDb = true,
@@ -364,31 +389,7 @@ export class AnnexSyncService {
         semester = '1st Semester'
     }) {
         try {
-            if ((!studentExistList || studentExistList.length === 0) && academicYear && semester) {
-                studentExistList = this.getStudentExistData(academicYear, semester) || [];
-            }
-            const filterBySemester = (list, targetSem, targetAy) => {
-                if (!Array.isArray(list)) return [];
-                return list.filter(item => {
-                    if (!item) return false;
-                    const is = String(item.semester || '').toLowerCase().trim();
-                    const ts = String(targetSem || '').toLowerCase().trim();
-                    if (ts && ts !== 'all') {
-                        if (ts.includes('1st') && (is.includes('2nd') || is.includes('summer'))) return false;
-                        if (ts.includes('2nd') && (is.includes('1st') || is.includes('summer'))) return false;
-                        if (ts.includes('summer') && (is.includes('1st') || is.includes('2nd'))) return false;
-                    }
-                    if (targetAy && targetAy !== 'All') {
-                        const ia = String(item.academicYear || '').toLowerCase().trim();
-                        const ta = String(targetAy || '').toLowerCase().trim();
-                        if (ia && !ia.includes(ta) && !ta.includes(ia)) return false;
-                    }
-                    return true;
-                });
-            };
-
-            const isolatedExistList = filterBySemester(studentExistList || [], semester, academicYear);
-            const deduplicated = this.deduplicateLists(form2List, form3List, needsReviewList, isolatedExistList);
+            const deduplicated = this.deduplicateLists(form2List, form3List, needsReviewList);
             const totalCount = deduplicated.form2List.length + deduplicated.form3List.length + deduplicated.needsReviewList.length;
 
             const payload = {
@@ -399,11 +400,9 @@ export class AnnexSyncService {
                 semester: semester,
                 form2Count: deduplicated.form2List.length,
                 form3Count: deduplicated.form3List.length,
-                existCount: isolatedExistList.length,
                 reviewCount: deduplicated.needsReviewList.length,
                 form2List: deduplicated.form2List,
                 form3List: deduplicated.form3List,
-                studentExistList: isolatedExistList,
                 needsReviewList: deduplicated.needsReviewList
             };
 
@@ -411,31 +410,6 @@ export class AnnexSyncService {
             const termStorageKey = this.getStorageKey(academicYear, semester);
             localStorage.setItem(termStorageKey, JSON.stringify(payload));
             localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-
-            if (academicYear && semester && academicYear !== 'All' && semester !== 'All') {
-                try {
-                    localStorage.setItem(`scholardoc_student_exist_${academicYear}_${semester}`, JSON.stringify(isolatedExistList));
-                    // Update master store preserving other terms
-                    try {
-                        let master = [];
-                        const rawMaster = localStorage.getItem('scholardoc_all_student_exist_master');
-                        if (rawMaster) master = JSON.parse(rawMaster) || [];
-                        const otherTerms = (Array.isArray(master) ? master : []).filter(item => {
-                            const is = String(item.semester || '').toLowerCase().trim();
-                            const ts = String(semester || '').toLowerCase().trim();
-                            const ia = String(item.academicYear || '').toLowerCase().trim();
-                            const ta = String(academicYear || '').toLowerCase().trim();
-                            const sameAy = !ta || !ia || ia.includes(ta) || ta.includes(ia);
-                            const sameSem = (!ts || ts === 'all') ? true :
-                                (ts.includes('1st') && is.includes('1st')) ||
-                                (ts.includes('2nd') && is.includes('2nd')) ||
-                                (ts.includes('summer') && is.includes('summer'));
-                            return !(sameAy && sameSem);
-                        });
-                        localStorage.setItem('scholardoc_all_student_exist_master', JSON.stringify([...otherTerms, ...isolatedExistList]));
-                    } catch (_) {}
-                } catch (_) {}
-            }
 
             // Broadcast via BroadcastChannel
             if (broadcastChannel) {
@@ -526,13 +500,10 @@ export class AnnexSyncService {
 
             // Ensure deduplication on read
             const deduplicated = this.deduplicateLists(validF2, validF3, validRev);
-            const existList = Array.isArray(parsed.studentExistList) ? parsed.studentExistList : [];
 
             return {
                 ...parsed,
                 ...deduplicated,
-                studentExistList: existList,
-                existCount: existList.length,
                 form2Count: deduplicated.form2List.length,
                 form3Count: deduplicated.form3List.length,
                 reviewCount: deduplicated.needsReviewList.length
@@ -540,96 +511,6 @@ export class AnnexSyncService {
         } catch (e) {
             console.warn('Error reading Annex 5 verified sync data:', e);
             return null;
-        }
-    }
-
-    /**
-     * Retrieves student exist duplicate records for a given term without leaking other terms.
-     */
-    static getStudentExistData(academicYear, semester) {
-        try {
-            const filterBySemester = (list, targetSem, targetAy) => {
-                if (!Array.isArray(list)) return [];
-                return list.filter(item => {
-                    if (!item) return false;
-                    const is = String(item.semester || '').toLowerCase().trim();
-                    const ts = String(targetSem || '').toLowerCase().trim();
-                    if (ts && ts !== 'all') {
-                        if (ts.includes('1st') && (is.includes('2nd') || is.includes('summer'))) return false;
-                        if (ts.includes('2nd') && (is.includes('1st') || is.includes('summer'))) return false;
-                        if (ts.includes('summer') && (is.includes('1st') || is.includes('2nd'))) return false;
-                    }
-                    if (targetAy && targetAy !== 'All') {
-                        const ia = String(item.academicYear || '').toLowerCase().trim();
-                        const ta = String(targetAy || '').toLowerCase().trim();
-                        if (ia && !ia.includes(ta) && !ta.includes(ia)) return false;
-                    }
-                    return true;
-                });
-            };
-
-            if (academicYear && semester && academicYear !== 'All' && semester !== 'All') {
-                const termRaw = localStorage.getItem(`scholardoc_student_exist_${academicYear}_${semester}`);
-                if (termRaw) {
-                    const parsed = JSON.parse(termRaw);
-                    if (Array.isArray(parsed)) return filterBySemester(parsed, semester, academicYear);
-                }
-                // Check master store fallback
-                try {
-                    const rawMaster = localStorage.getItem('scholardoc_all_student_exist_master');
-                    if (rawMaster) {
-                        const parsedMaster = JSON.parse(rawMaster);
-                        if (Array.isArray(parsedMaster)) {
-                            const filtered = filterBySemester(parsedMaster, semester, academicYear);
-                            if (filtered.length > 0) return filtered;
-                        }
-                    }
-                } catch (_) {}
-                return [];
-            }
-            const general = this.getVerifiedData(academicYear, semester);
-            if (general && Array.isArray(general.studentExistList)) {
-                return filterBySemester(general.studentExistList, semester, academicYear);
-            }
-        } catch (_) {}
-        return [];
-    }
-
-    /**
-     * Saves student exist duplicate records for a given term.
-     */
-    static saveStudentExistData(list, academicYear = '2026-2027', semester = '1st Semester') {
-        try {
-            const arr = Array.isArray(list) ? list : [];
-            const isSem = (item) => {
-                if (!item) return false;
-                const is = String(item.semester || '').toLowerCase().trim();
-                const ts = String(semester || '').toLowerCase().trim();
-                if (ts && ts !== 'all') {
-                    if (ts.includes('1st') && (is.includes('2nd') || is.includes('summer'))) return false;
-                    if (ts.includes('2nd') && (is.includes('1st') || is.includes('summer'))) return false;
-                    if (ts.includes('summer') && (is.includes('1st') || is.includes('2nd'))) return false;
-                }
-                return true;
-            };
-            const termList = arr.filter(isSem);
-
-            if (academicYear && semester && academicYear !== 'All' && semester !== 'All') {
-                localStorage.setItem(`scholardoc_student_exist_${academicYear}_${semester}`, JSON.stringify(termList));
-            }
-            const current = this.getVerifiedData(academicYear, semester) || {};
-            this.saveVerifiedData({
-                form2List: current.form2List || [],
-                form3List: current.form3List || [],
-                studentExistList: termList,
-                needsReviewList: current.needsReviewList || [],
-                updatedBy: 'Super Admin',
-                syncToDb: false,
-                academicYear,
-                semester
-            });
-        } catch (e) {
-            console.warn('Error saving student exist data:', e);
         }
     }
 
@@ -779,7 +660,7 @@ export class AnnexSyncService {
                 const saNo = prevSgRow
                     ? this.extractAuthenticSaNumber(prevSgRow)
                     : this.extractAuthenticSaNumber(student, grantee);
-                const gender = (student.gender || 'M').toUpperCase().startsWith('F') ? 'F' : 'M';
+                const gender = (student.gender || grantee.gender || 'M').toUpperCase().startsWith('F') ? 'F' : 'M';
                 const rawBdate = String(student.birthdate || student.dateOfBirth || student.birthday || grantee.birthdate || grantee.birthday || '').trim();
                 const bdate = (rawBdate.toUpperCase() === 'N/A' || rawBdate === '--') ? '' : rawBdate;
                 const rawDegree = String(student.program_name || student.programName || student.course || student.degree_program || grantee.course || grantee.program_name || '').trim();
@@ -1010,8 +891,7 @@ export class AnnexSyncService {
                     };
                 });
 
-                const existList = this.getStudentExistData(academicYear, semester) || [];
-                const deduplicated = this.deduplicateLists(form2List, form3List, [], existList);
+                const deduplicated = this.deduplicateLists(form2List, form3List, []);
                 if (form2List.length > deduplicated.form2List.length) {
                     const keptF2Ids = new Set(deduplicated.form2List.map(i => i.grantee?.id).filter(Boolean));
                     const dupF2Ids = form2List.map(i => i.grantee?.id).filter(id => id && !keptF2Ids.has(id));

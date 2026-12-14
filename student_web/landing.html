@@ -3116,8 +3116,8 @@
                 grid.innerHTML = `
                     <div style="grid-column: 1 / -1; text-align: center; padding: 48px 24px; background: var(--white); border-radius: 10px; border: 1.5px dashed var(--border-light);">
                         <i data-lucide="award" style="width: 42px; height: 42px; color: var(--gold-500); margin-bottom: 12px;"></i>
-                        <h3 style="font-family: 'Outfit', sans-serif; font-size: 20px; font-weight: 700; color: var(--text-heading); margin-bottom: 6px;">No Scholarship Programs Published</h3>
-                        <p style="font-size: 14px; color: var(--text-body); max-width: 480px; margin: 0 auto;">Active scholarship offerings will be displayed here once configured in the Super Admin interface.</p>
+                        <h3 style="font-family: 'Outfit', sans-serif; font-size: 20px; font-weight: 700; color: var(--text-heading); margin-bottom: 6px;">No Active Scholars Yet.</h3>
+                        <p style="font-size: 14px; color: var(--text-body); max-width: 480px; margin: 0 auto;">Active scholarship programs will be displayed here once added in the Super Admin interface.</p>
                     </div>
                 `;
                 if (window.lucide) window.lucide.createIcons();
@@ -3201,7 +3201,7 @@
                 const res = await fetch('/api/public/scholarships');
                 if (res.ok) {
                     const json = await res.json();
-                    if (json.success && Array.isArray(json.scholarships) && json.scholarships.length > 0) {
+                    if (json.success && Array.isArray(json.scholarships)) {
                         return json.scholarships;
                     }
                 }
@@ -3217,7 +3217,7 @@
                     });
                     window._landingSupabase = client;
                     const { data, error } = await client.from('scholarships').select('*').order('name', { ascending: true });
-                    if (!error && Array.isArray(data) && data.length > 0) return data;
+                    if (!error && Array.isArray(data)) return data;
                 }
             } catch (e) {
                 console.warn('[Landing Scholarships] Client notice:', e);
@@ -3231,9 +3231,11 @@
                 renderScholarshipsSkeleton();
             }
             const data = await fetchScholarshipsFromDB();
-            if (data) {
+            if (Array.isArray(data)) {
                 landingScholarshipsData = data;
                 renderLandingScholarships(data);
+            } else if (!isLive && landingScholarshipsData.length === 0) {
+                renderLandingScholarships([]);
             }
         }
 

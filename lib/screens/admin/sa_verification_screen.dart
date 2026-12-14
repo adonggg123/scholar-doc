@@ -49,6 +49,28 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
     return '';
   }
 
+  static String _effectiveSaStatus(Map<String, dynamic> data) {
+    final docs = (data['documents'] is Map) ? (data['documents'] as Map) : {};
+    final raw = (docs['saVerificationStatus'] ??
+            docs['sa_verification_status'] ??
+            data['saVerificationStatus'] ??
+            data['sa_verification_status'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (raw == 'missing') return 'Missing';
+    if (raw == 'rejected') return 'Rejected';
+    return 'Verified';
+  }
+
+  static bool _isSaConfirmed(Map<String, dynamic> data) {
+    final docs = (data['documents'] is Map) ? (data['documents'] as Map) : {};
+    return docs['saAdminConfirmed'] == true ||
+        docs['sa_admin_confirmed'] == true ||
+        data['saAdminConfirmed'] == true;
+  }
+
   static bool _hasSaSubmission(Map<String, dynamic> data) {
     final sa = _extractSaNumber(data);
     if (sa.isNotEmpty) return true;
@@ -324,6 +346,8 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
     final String studentId = data['studentId'] ?? 'N/A';
     final String course = data['course'] ?? 'N/A';
     final String year = data['year'] ?? 'N/A';
+    final String effectiveStatus = _effectiveSaStatus(data);
+    final bool isConfirmed = _isSaConfirmed(data);
 
     return Container(
       decoration: context.crispDecoration.copyWith(
@@ -479,25 +503,61 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
               ),
             ),
             SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: (effectiveStatus == 'Verified'
+                        ? (isConfirmed ? AppTheme.success : AppTheme.primaryColor)
+                        : AppTheme.error)
+                    .withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: (effectiveStatus == 'Verified'
+                          ? (isConfirmed ? AppTheme.success : AppTheme.primaryColor)
+                          : AppTheme.error)
+                      .withValues(alpha: 0.3),
+                ),
+              ),
+              child: Text(
+                effectiveStatus == 'Verified'
+                    ? (isConfirmed
+                        ? 'Status: Verified • Confirmed Correct by Admin'
+                        : 'Status: Verified (Auto) • Awaiting Admin Confirmation')
+                    : 'Status: $effectiveStatus',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: effectiveStatus == 'Verified'
+                      ? (isConfirmed ? AppTheme.success : AppTheme.primaryColor)
+                      : AppTheme.error,
+                ),
+              ),
+            ),
+            SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
-              height: 34,
+              height: 36,
               child: ElevatedButton(
                 onPressed: () => _updateStatus(
                   context,
                   data,
                   'Verified',
+                  confirmInfo: true,
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.success,
+                  foregroundColor: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                child: const Text(
-                  'Mark as Verified',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                child: Text(
+                  isConfirmed && effectiveStatus == 'Verified'
+                      ? 'Information Confirmed • Save Notes'
+                      : 'Confirm Submitted Info is Correct',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                 ),
               ),
             ),
@@ -578,6 +638,7 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
     Map<String, dynamic> studentData,
     String newStatus, {
     bool isFinalRejection = false,
+    bool confirmInfo = false,
   }) async {
     final String? uid = studentData['uid'];
     if (uid == null) return;
@@ -585,6 +646,8 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
     final String remarks = _remarksController.text.trim();
     final String studentId = studentData['studentId'] ?? 'N/A';
     final String name = studentData['fullName'] ?? 'Student';
+    final bool isConfirmAction = newStatus == 'Verified' && confirmInfo;
+    final String nowIso = DateTime.now().toUtc().toIso8601String();
 
     try {
       // Get current documents map
@@ -592,28 +655,40 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
           ? Map<String, dynamic>.from(studentData['documents'])
           : {};
 
-      // Update saVerificationStatus inside documents
+      // Update saVerificationStatus & admin confirmation metadata inside documents
       currentDocs['saVerificationStatus'] = newStatus;
+      currentDocs['sa_verification_status'] = newStatus;
+      currentDocs['saAdminConfirmed'] = isConfirmAction;
+      currentDocs['sa_admin_confirmed'] = isConfirmAction;
+      currentDocs['saConfirmedAt'] = isConfirmAction ? nowIso : null;
+      currentDocs['sa_confirmed_at'] = isConfirmAction ? nowIso : null;
+      currentDocs['saConfirmedBy'] = isConfirmAction ? 'Admin' : null;
+      currentDocs['sa_confirmed_by'] = isConfirmAction ? 'Admin' : null;
       final String actualSa = _extractSaNumber(studentData);
       if (actualSa.isNotEmpty) {
         currentDocs['saNumber'] = actualSa;
+        currentDocs['sa_number'] = actualSa;
       }
 
       final Map<String, dynamic> updatePayload = {
+        'saVerificationStatus': newStatus,
+        'sa_verification_status': newStatus,
         'documents': currentDocs,
         'adminRemarks': remarks,
         'requiresResubmission': !isFinalRejection && (newStatus == 'Missing' || newStatus == 'Rejected'),
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        'updatedAt': nowIso,
       };
       if (actualSa.isNotEmpty) {
         updatePayload['saNumber'] = actualSa;
         updatePayload['sa_number'] = actualSa;
       }
 
-      // Auto-calculate overall status:
-      // Only set global status to Verified when BOTH SA and ID are verified
-      final String currentIdStatus = currentDocs['idValidationStatus']?.toString() ?? 'Pending';
-      if (newStatus == 'Verified' && (currentIdStatus == 'Verified' || currentIdStatus == 'Approved')) {
+      // Auto-calculate overall status (ID Validation also defaults to Verified unless Missing/Rejected)
+      final String currentIdLower =
+          (currentDocs['idValidationStatus'] ?? studentData['idValidationStatus'] ?? 'Verified')
+              .toString()
+              .toLowerCase();
+      if (newStatus == 'Verified' && currentIdLower != 'missing' && currentIdLower != 'rejected') {
         updatePayload['status'] = 'Verified';
       } else if (newStatus == 'Missing' || newStatus == 'Rejected') {
         updatePayload['status'] = newStatus;
@@ -624,7 +699,9 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
 
       // 2. Log Activity
       await _auditService.logActivity(
-        action: 'Verified student SA Number: $newStatus',
+        action: isConfirmAction
+            ? 'Confirmed student SA information is correct'
+            : 'Updated student SA Verification status: $newStatus',
         userName: 'Admin',
         role: 'Admin',
         studentId: studentId,
@@ -633,10 +710,12 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
       // 3. Send Notification
       await _notificationService.sendNotification(
         studentId: uid,
-        title: newStatus == 'Verified' ? 'Account Verified' : (newStatus == 'Missing' ? 'Missing Documents' : 'Update on Application'),
-        message: newStatus == 'Verified'
-            ? 'Great news! Your SA Number has been verified and your status is now Verified.'
-            : (newStatus == 'Missing' 
+        title: isConfirmAction
+            ? 'SA Information Confirmed'
+            : (newStatus == 'Missing' ? 'Missing Documents' : 'Update on Application'),
+        message: isConfirmAction
+            ? 'Your submitted Land Bank SA Number and banking proof have been confirmed correct by the administrator.'
+            : (newStatus == 'Missing'
                 ? 'Issue found: $remarks. Your status is now Missing; please submit the required document.'
                 : 'Issue found: $remarks. Please contact support.'),
         type: newStatus == 'Verified' ? 'success' : 'error',
@@ -645,7 +724,11 @@ class _SaVerificationScreenState extends State<SaVerificationScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Student $name status updated to $newStatus.'),
+            content: Text(
+              isConfirmAction
+                  ? 'Confirmed SA information is correct for $name.'
+                  : 'Student $name status updated to $newStatus.',
+            ),
             backgroundColor: newStatus == 'Verified'
                 ? AppTheme.success
                 : AppTheme.error,

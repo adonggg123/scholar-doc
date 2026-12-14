@@ -409,6 +409,48 @@ window.navigateToReportsTab = function(tabName) {
 // Cache of processed notification IDs to prevent duplicate alerts
 const seenNotificationIds = new Set();
 const systemPushShownIds = new Set();
+// Tracks recent student requirement upload alerts per student to prevent burst popups
+const recentStudentSubmissionAlerts = new Map();
+
+function getNotifGroupIds(notif) {
+    if (!notif) return [];
+    if (Array.isArray(notif.groupedIds) && notif.groupedIds.length > 0) {
+        return notif.groupedIds.filter(Boolean).map(String);
+    }
+    return notif.id ? [String(notif.id)] : [];
+}
+
+function findNotificationById(id) {
+    if (!id) return null;
+    const idStr = String(id);
+    return systemNotifications.find(n =>
+        String(n.id) === idStr ||
+        (Array.isArray(n.groupedIds) && n.groupedIds.some(gid => String(gid) === idStr))
+    ) || null;
+}
+
+function shouldSuppressStudentSubmissionAlert(notif) {
+    const svc = window.SuperAdminNotificationService || SuperAdminNotificationService;
+    if (!svc || !svc.isStudentRequirementSubmission(notif)) return false;
+
+    const dedupKeys = typeof svc.getStudentRequirementDedupKeys === 'function'
+        ? svc.getStudentRequirementDedupKeys(notif)
+        : [svc.getStudentRequirementDedupKey(notif)];
+    const now = Date.now();
+    const windowMs = svc.SUBMISSION_CONSOLIDATION_WINDOW_MS || 120000;
+
+    // Prune stale entries
+    for (const [k, ts] of recentStudentSubmissionAlerts.entries()) {
+        if (now - ts > windowMs) recentStudentSubmissionAlerts.delete(k);
+    }
+
+    const isDuplicate = dedupKeys.some((key) => {
+        const lastAlertTs = recentStudentSubmissionAlerts.get(key);
+        return Boolean(lastAlertTs && (now - lastAlertTs) <= windowMs);
+    });
+    dedupKeys.forEach((key) => recentStudentSubmissionAlerts.set(key, now));
+    return isDuplicate;
+}
 
 // Register Service Worker for background push delivery if supported
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
@@ -735,19 +777,27 @@ async function loadNotifications(options = {}) {
             return sid !== 'admin' && (sid === 'superadmin' || sid === superUsername.toLowerCase() || sid === superUid);
         });
 
-        // Annotate each notification with its activity category
-        systemNotifications = rawList.map(n => ({
+        // Annotate each notification with its activity category and consolidate any
+        // multi-requirement upload bursts for the same student into a single alert
+        const notifSvc = window.SuperAdminNotificationService || SuperAdminNotificationService;
+        const annotatedList = rawList.map(n => ({
             ...n,
-            category: window.SuperAdminNotificationService
-                ? window.SuperAdminNotificationService.classifyCategory(n)
-                : SuperAdminNotificationService.classifyCategory(n)
+            category: notifSvc.classifyCategory(n)
         }));
+        systemNotifications = typeof notifSvc.consolidateNotifications === 'function'
+            ? notifSvc.consolidateNotifications(annotatedList)
+            : annotatedList;
 
         // If background polling detects an unseen unread notification, trigger the alerts
         if (options.checkNewAlerts && !isInitialNotificationLoad) {
             for (const n of systemNotifications) {
-                if (n.id && !seenNotificationIds.has(String(n.id)) && !n.isRead) {
-                    seenNotificationIds.add(String(n.id));
+                const groupIds = getNotifGroupIds(n);
+                const alreadySeen = groupIds.some(gid => seenNotificationIds.has(gid));
+                if (groupIds.length > 0 && !alreadySeen && !n.isRead) {
+                    groupIds.forEach(gid => seenNotificationIds.add(gid));
+                    if (shouldSuppressStudentSubmissionAlert(n)) {
+                        continue;
+                    }
                     window.showDesktopPopupNotification({
                         id: n.id,
                         title: n.title || 'Super Admin Notification',
@@ -770,7 +820,7 @@ async function loadNotifications(options = {}) {
         // On initial load, mark existing notifications as seen so we don't spam popups on login/refresh
         if (isInitialNotificationLoad) {
             systemNotifications.forEach(n => {
-                if (n.id) seenNotificationIds.add(String(n.id));
+                getNotifGroupIds(n).forEach(gid => seenNotificationIds.add(gid));
             });
             isInitialNotificationLoad = false;
         }
@@ -971,23 +1021,31 @@ function renderNotificationsDropdown() {
     }
 }
 
-// Toggle read/unread status for an individual notification
+// Toggle read/unread status for an individual (or consolidated) notification
 window.toggleReadStatus = async function (notificationId, targetState) {
     try {
         if (!notificationId) return;
 
         // Optimistically update local array
-        const notif = systemNotifications.find(n => String(n.id) === String(notificationId));
+        const notif = findNotificationById(notificationId);
         if (notif) notif.isRead = targetState;
+        const idsToUpdate = notif ? getNotifGroupIds(notif) : [String(notificationId)];
 
         updateBellBadge();
         renderNotificationsDropdown();
 
-        // Persist to Supabase
-        await window.supabaseClient
-            .from('notifications')
-            .update({ isRead: targetState })
-            .eq('id', notificationId);
+        // Persist to database (updates all grouped legacy rows if consolidated)
+        if (idsToUpdate.length > 1) {
+            await window.supabaseClient
+                .from('notifications')
+                .update({ isRead: targetState })
+                .in('id', idsToUpdate);
+        } else {
+            await window.supabaseClient
+                .from('notifications')
+                .update({ isRead: targetState })
+                .eq('id', idsToUpdate[0]);
+        }
 
     } catch (err) {
         console.error('Error toggling notification read status:', err);
@@ -995,7 +1053,7 @@ window.toggleReadStatus = async function (notificationId, targetState) {
 };
 
 window.handleActivityCardClick = async function (id, fallbackData = null) {
-    let notif = systemNotifications.find(n => String(n.id) === String(id));
+    let notif = findNotificationById(id);
     if (!notif && fallbackData) notif = fallbackData;
     if (!notif && window.supabaseClient) {
         try {
@@ -1037,11 +1095,10 @@ window.handleActivityCardClick = async function (id, fallbackData = null) {
         let targetTab = 'form2';
         if (
             (combined.includes('form 3') && !combined.includes('form 2')) ||
-            (/\b0\s+form\s*2\b/.test(combined) && /\b[1-9]\d*\s+form\s*3\b/.test(combined))
+            (/\b0\s+form\s*2\b/.test(combined) && /\b[1-9]\d*\s+form\s*3\b/.test(combined)) ||
+            combined.includes('duplicate')
         ) {
             targetTab = 'form3';
-        } else if (combined.includes('student exist') || combined.includes('duplicate')) {
-            targetTab = 'exist';
         }
 
         if (currentViewName !== 'masterlist_import') {
@@ -1056,7 +1113,7 @@ window.handleActivityCardClick = async function (id, fallbackData = null) {
                     window.focusAnnexFormsSection(targetTab, { scroll: true, highlight: true });
                     return;
                 }
-                const btnId = targetTab === 'form3' ? 'sa-tab-btn-form3' : (targetTab === 'exist' ? 'sa-tab-btn-exist' : 'sa-tab-btn-form2');
+                const btnId = targetTab === 'form3' ? 'sa-tab-btn-form3' : 'sa-tab-btn-form2';
                 const targetBtn = document.getElementById(btnId);
                 const annexCard = document.getElementById('card-annex-forms-section') || targetBtn?.closest('.card');
                 if (targetBtn) {
@@ -1134,8 +1191,17 @@ window.handleActivityCardClick = async function (id, fallbackData = null) {
         return;
     }
 
-    // 4. Student Documents Submission (Generic submission without explicit SA or ID)
-    if (combined.includes('document submission') || combined.includes('documents submitted') || combined.includes('documentary requirements')) {
+    // 4. Student Documents / Requirement Submission (Unified or generic submission without explicit SA or ID)
+    if (
+        combined.includes('document submission') ||
+        combined.includes('documents submitted') ||
+        combined.includes('documentary requirements') ||
+        combined.includes('student requirement') ||
+        combined.includes('requirement uploaded') ||
+        combined.includes('requirement submitted') ||
+        combined.includes('requirement file') ||
+        combined.includes('scholarship requirement')
+    ) {
         if (currentViewName !== 'sa_verification') {
             window.navigateToView('sa_verification');
         }
@@ -1165,14 +1231,12 @@ window.handleActivityCardClick = async function (id, fallbackData = null) {
                     const btnMap = {
                         'form2': document.getElementById('sa-tab-btn-form2'),
                         'form3': document.getElementById('sa-tab-btn-form3'),
-                        'review': document.getElementById('sa-tab-btn-review'),
-                        'exist': document.getElementById('sa-tab-btn-exist')
+                        'review': document.getElementById('sa-tab-btn-review')
                     };
                     const paneMap = {
                         'form2': document.getElementById('sa-tab-pane-form2'),
                         'form3': document.getElementById('sa-tab-pane-form3'),
-                        'review': document.getElementById('sa-tab-pane-review'),
-                        'exist': document.getElementById('sa-tab-pane-exist')
+                        'review': document.getElementById('sa-tab-pane-review')
                     };
                     if (btnMap[window.requestedSATab] && paneMap[window.requestedSATab]) {
                         window.activateSATab(btnMap[window.requestedSATab], paneMap[window.requestedSATab]);
@@ -1257,7 +1321,7 @@ window.handleWebNotificationClick = function (notificationId, title) {
 };
 
 window.openActivityDetails = function (id) {
-    const notif = systemNotifications.find(n => String(n.id) === String(id));
+    const notif = findNotificationById(id);
     if (!notif) return;
 
     activeModalNotification = notif;
@@ -1391,7 +1455,7 @@ function setupRealtimeNotifications() {
                 if (payload.eventType === 'INSERT' && payload.new) {
                     const notif = payload.new;
 
-                    // Deduplicate
+                    // Deduplicate by ID
                     const notifIdStr = String(notif.id || '');
                     if (notifIdStr && seenNotificationIds.has(notifIdStr)) {
                         loadNotifications();
@@ -1399,29 +1463,39 @@ function setupRealtimeNotifications() {
                     }
                     if (notifIdStr) seenNotificationIds.add(notifIdStr);
 
-                    const category = window.SuperAdminNotificationService
-                        ? window.SuperAdminNotificationService.classifyCategory(notif)
-                        : 'system';
+                    const notifSvc = window.SuperAdminNotificationService || SuperAdminNotificationService;
+
+                    // Suppress duplicate live popups/chimes if multiple requirement alerts arrive in a burst
+                    if (shouldSuppressStudentSubmissionAlert(notif)) {
+                        loadNotifications();
+                        return;
+                    }
+
+                    const displayNotif = notifSvc.isStudentRequirementSubmission(notif)
+                        ? notifSvc.normalizeStudentRequirementNotification(notif)
+                        : notif;
+
+                    const category = displayNotif.category || notifSvc.classifyCategory(displayNotif);
 
                     // 1. Play audio chime
                     playActivityChime();
 
                     // 2. Display desktop pop-up notification in LOWER-RIGHT corner of screen
                     window.showDesktopPopupNotification({
-                        id: notif.id,
-                        title: notif.title || 'Super Admin Notification',
-                        message: notif.message || '',
-                        type: notif.type || 'info',
+                        id: displayNotif.id,
+                        title: displayNotif.title || 'Super Admin Notification',
+                        message: displayNotif.message || '',
+                        type: displayNotif.type || 'info',
                         category: category,
                         role: 'Super Admin',
-                        timestamp: notif.timestamp || new Date().toISOString()
+                        timestamp: displayNotif.timestamp || new Date().toISOString()
                     });
 
                     // 3. Trigger native OS desktop push notification (supports background delivery)
                     window.triggerSystemPushNotification({
-                        id: notif.id,
-                        title: `[Super Admin] ${notif.title || 'New Activity'}`,
-                        message: notif.message || '',
+                        id: displayNotif.id,
+                        title: `[Super Admin] ${displayNotif.title || 'New Activity'}`,
+                        message: displayNotif.message || '',
                         role: 'superadmin'
                     });
 
@@ -1455,8 +1529,12 @@ if (notificationBtn && notificationDropdown) {
 if (markAllReadBtn) {
     markAllReadBtn.addEventListener('click', async () => {
         try {
-            // Strictly mark only Super Admin's unread notifications
-            const unreadIds = systemNotifications.filter(n => !n.isRead).map(n => n.id);
+            // Strictly mark only Super Admin's unread notifications (including grouped IDs)
+            const unreadIds = Array.from(new Set(
+                systemNotifications
+                    .filter(n => !n.isRead)
+                    .flatMap(n => getNotifGroupIds(n))
+            ));
             if (unreadIds.length === 0) return;
 
             const { error } = await window.supabaseClient

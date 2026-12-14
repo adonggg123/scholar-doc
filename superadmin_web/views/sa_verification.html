@@ -8,13 +8,13 @@
             </div>
             <div>
                 <h2 style="margin: 0 0 4px 0; font-size: 22px; font-weight: 800; letter-spacing: -0.4px; color: var(--text-primary);">SA Account Verification</h2>
-                <p style="margin: 0; color: var(--text-secondary); font-size: 13px;">Review and authenticate Land Bank Statement of Account numbers and ATM card submissions.</p>
+                <p style="margin: 0; color: var(--text-secondary); font-size: 13px;">SA submissions are automatically verified upon upload. Review Land Bank SA numbers and banking proofs, then confirm that the submitted information is correct.</p>
             </div>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
-            <button id="sa-bulk-download-btn" class="btn" style="background: linear-gradient(135deg, #0F3260, #1E3A8A); color: white; border: none; padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; box-shadow: 0 4px 12px rgba(15, 50, 96, 0.2); transition: all 0.2s;" onclick="downloadAllSaDocuments()">
+            <button id="sa-bulk-download-btn" class="btn" style="background: linear-gradient(135deg, #0F3260, #1E3A8A); color: white; border: none; padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; box-shadow: 0 4px 12px rgba(15, 50, 96, 0.2); transition: all 0.2s;" onclick="downloadAllSaDocuments()" title="Select which of the 5 requirements to download in organized folders">
                 <i class="icon-file-archive" style="font-size: 14px; color: #FBC02D;"></i>
-                <span>Download All (ZIP)</span>
+                <span>Download Requirements (ZIP)</span>
             </button>
             <button id="sa-refresh-btn" class="btn" style="background: var(--surface-color); border: 1px solid var(--border-color); color: var(--text-primary); padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; transition: all 0.2s;" onclick="loadSaQueue()">
                 <i class="icon-refresh-cw" style="font-size: 14px; color: var(--primary-color);"></i>
@@ -46,8 +46,9 @@
             <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap;"><i class="icon-filter" style="font-size: 13px; margin-right: 4px;"></i>Status:</span>
             <select id="sa-filter-status" onchange="filterSaQueue()" style="padding: 8px 12px; border: 1.5px solid var(--border-color); border-radius: 10px; background: var(--surface-color); color: var(--text-primary); font-family: inherit; font-size: 12px; font-weight: 600; outline: none; cursor: pointer;">
                 <option value="All">All Statuses</option>
-                <option value="Pending">Pending Review</option>
                 <option value="Verified">Verified</option>
+                <option value="Unconfirmed">Verified — Awaiting Confirmation</option>
+                <option value="Confirmed">Admin Confirmed</option>
                 <option value="Missing">Action Required (Missing)</option>
                 <option value="Rejected">Rejected</option>
                 <option value="Duplicate">Duplicate SA Conflicts</option>

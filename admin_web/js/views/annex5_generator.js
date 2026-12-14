@@ -3539,13 +3539,27 @@ function parseTextLinesToStudents(text) {
 
 // ── 4. Cross-Verification Engine Execution ──────────────────────────
 function runCrossVerification(forceFresh = false) {
-    // If either table is empty or deleted from Supabase, clear local verification results (without pushing to Super Admin)
+    // Clear per-term deleted exclusions only on explicit manual re-verification; otherwise respect deleted records
+    if (forceFresh) {
+        clearRegistrarDeletedItems(selectedAcademicYear, selectedSemester);
+    }
+    const deletedInTerm = forceFresh ? [] : getRegistrarDeletedItems(selectedAcademicYear, selectedSemester);
+    const filterNotDeleted = (list) => (Array.isArray(list) ? list : []).filter(it => !isItemDeletedInTerm(it, deletedInTerm));
+
+    // Preserve duplicate student records automatically moved to Annex 5 – Form 3 by Super Admin
+    const existingDuplicateForm3 = filterNotDeleted(
+        (verifiedForm3List || []).filter(item => AnnexSyncService.isExplicitDuplicateForm3Entry(item))
+    );
+
+    // If either table is empty or deleted from Supabase, clear local verification results (preserving DB-saved duplicate Form 3 entries)
     if (!rawSuperAdminGrantees || rawSuperAdminGrantees.length === 0 || !rawSchoolStudents || rawSchoolStudents.length === 0) {
         verifiedForm2List = [];
-        verifiedForm3List = [];
+        verifiedForm3List = existingDuplicateForm3;
         needsReviewList = [];
-        clearRegistrarDraftState(selectedAcademicYear, selectedSemester);
-        updateSaveStatusBadge('hidden');
+        if (verifiedForm3List.length === 0) {
+            clearRegistrarDraftState(selectedAcademicYear, selectedSemester);
+            updateSaveStatusBadge('hidden');
+        }
         updateKPIMetrics();
         renderForm2Table(verifiedForm2List);
         renderForm3Table(verifiedForm3List);
@@ -3554,13 +3568,6 @@ function runCrossVerification(forceFresh = false) {
     }
 
     const result = VerificationService.runBatchVerification(rawSuperAdminGrantees, rawSchoolStudents);
-
-    // Clear per-term deleted exclusions only on explicit manual re-verification; otherwise respect deleted records
-    if (forceFresh) {
-        clearRegistrarDeletedItems(selectedAcademicYear, selectedSemester);
-    }
-    const deletedInTerm = forceFresh ? [] : getRegistrarDeletedItems(selectedAcademicYear, selectedSemester);
-    const filterNotDeleted = (list) => (Array.isArray(list) ? list : []).filter(it => !isItemDeletedInTerm(it, deletedInTerm));
 
     const filteredResultF2 = filterNotDeleted(result.form2List);
     const filteredResultF3 = filterNotDeleted(result.form3List);
@@ -3624,11 +3631,12 @@ function runCrossVerification(forceFresh = false) {
                 combinedForm2.push(savedItem);
             }
         }
-        for (const savedItem of savedSync.form3List || []) {
+        for (const savedItem of [...(savedSync.form3List || []), ...existingDuplicateForm3]) {
             const key = AnnexSyncService.getUniqueKey(savedItem);
             const alreadyInF3 = combinedForm3.some(c => AnnexSyncService.isSameStudent(c, savedItem));
             const stillExists = rawSuperAdminGrantees.some(g => AnnexSyncService.isSameStudent(savedItem, g));
-            if (!alreadyInF3 && stillExists) {
+            const isExplicitDup = AnnexSyncService.isExplicitDuplicateForm3Entry(savedItem);
+            if (!alreadyInF3 && (stillExists || isExplicitDup)) {
                 processedKeys.add(key);
                 combinedForm3.push(savedItem);
             }
@@ -3643,7 +3651,13 @@ function runCrossVerification(forceFresh = false) {
         verifiedForm3List = deduped.form3List;
         needsReviewList = deduped.needsReviewList;
     } else {
-        const deduped = AnnexSyncService.deduplicateLists(filteredResultF2, filteredResultF3, filteredResultRev);
+        const mergedForm3 = [...filteredResultF3];
+        for (const dupItem of existingDuplicateForm3) {
+            if (!mergedForm3.some(c => AnnexSyncService.isSameStudent(c, dupItem))) {
+                mergedForm3.push(dupItem);
+            }
+        }
+        const deduped = AnnexSyncService.deduplicateLists(filteredResultF2, mergedForm3, filteredResultRev);
         verifiedForm2List = deduped.form2List;
         verifiedForm3List = deduped.form3List;
         needsReviewList = deduped.needsReviewList;
@@ -3889,7 +3903,7 @@ function renderForm3Table(items) {
         const isChecked = selectedForm3Keys.has(itemKey) ? 'checked' : '';
 
         let badgeStyle = 'background: rgba(255,152,0,0.12); color: #E65100;';
-        if (reason === 'Dropped' || reason === 'Waived') badgeStyle = 'background: rgba(244,67,54,0.12); color: #D32F2F;';
+        if (reason === 'Dropped' || reason === 'Waived' || /duplicate|conflict|already|exist/i.test(reason)) badgeStyle = 'background: rgba(244,67,54,0.12); color: #D32F2F;';
         if (reason === 'Graduated') badgeStyle = 'background: rgba(76,175,80,0.12); color: #2E7D32;';
 
         return `
@@ -4723,7 +4737,15 @@ function openStudentDetailsModal(item, source = 'form2', index = -1, options = {
     }
 
     if (modalForm3Reason) {
-        modalForm3Reason.value = item.specialStatusReason || 'Not enrolled';
+        const desiredReason = item.specialStatusReason || 'Not enrolled';
+        const hasOption = Array.from(modalForm3Reason.options).some(opt => opt.value === desiredReason);
+        if (!hasOption && desiredReason) {
+            const dynOpt = document.createElement('option');
+            dynOpt.value = desiredReason;
+            dynOpt.textContent = desiredReason;
+            modalForm3Reason.appendChild(dynOpt);
+        }
+        modalForm3Reason.value = desiredReason;
     }
     if (modalRemarks) {
         modalRemarks.value = item.remarks || '';

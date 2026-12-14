@@ -191,12 +191,36 @@ class _IdValidationScreenState extends State<IdValidationScreen> {
     );
   }
 
+  static String _effectiveIdStatus(Map<String, dynamic> data) {
+    final docs = (data['documents'] is Map) ? (data['documents'] as Map) : {};
+    final raw = (docs['idValidationStatus'] ??
+            docs['id_validation_status'] ??
+            data['idValidationStatus'] ??
+            data['id_validation_status'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (raw == 'missing') return 'Missing';
+    if (raw == 'rejected') return 'Rejected';
+    return 'Verified';
+  }
+
+  static bool _isIdConfirmed(Map<String, dynamic> data) {
+    final docs = (data['documents'] is Map) ? (data['documents'] as Map) : {};
+    return docs['idAdminConfirmed'] == true ||
+        docs['id_admin_confirmed'] == true ||
+        data['idAdminConfirmed'] == true;
+  }
+
   Widget _buildValidationPanel(BuildContext context, Map<String, dynamic> data, bool isMobile) {
     final String name = data['fullName'] ?? 'N/A';
     final String studentId = data['studentId'] ?? 'N/A';
     final String? pdfUrl = data['submissionPdfUrl'];
     final String? idFrontUrl = data['idFrontUrl'];
     final String? idBackUrl = data['idBackUrl'];
+    final String effectiveStatus = _effectiveIdStatus(data);
+    final bool isConfirmed = _isIdConfirmed(data);
 
     return Container(
       decoration: context.crispDecoration.copyWith(
@@ -336,14 +360,50 @@ class _IdValidationScreenState extends State<IdValidationScreen> {
                 filled: true,
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: (effectiveStatus == 'Verified'
+                        ? (isConfirmed ? AppTheme.success : AppTheme.primaryColor)
+                        : AppTheme.error)
+                    .withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: (effectiveStatus == 'Verified'
+                          ? (isConfirmed ? AppTheme.success : AppTheme.primaryColor)
+                          : AppTheme.error)
+                      .withValues(alpha: 0.3),
+                ),
+              ),
+              child: Text(
+                effectiveStatus == 'Verified'
+                    ? (isConfirmed
+                        ? 'Status: Verified • Confirmed Correct by Admin'
+                        : 'Status: Verified (Auto) • Awaiting Admin Confirmation')
+                    : 'Status: $effectiveStatus',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: effectiveStatus == 'Verified'
+                      ? (isConfirmed ? AppTheme.success : AppTheme.primaryColor)
+                      : AppTheme.error,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: () => _updateStatus(context, data, 'Verified'),
+                    onPressed: () => _updateStatus(context, data, 'Verified', confirmInfo: true),
                     style: ElevatedButton.styleFrom(backgroundColor: AppTheme.success, foregroundColor: Colors.white),
-                    child: const Text('Accepted'),
+                    child: Text(
+                      isConfirmed && effectiveStatus == 'Verified'
+                          ? 'Confirmed • Save Notes'
+                          : 'Confirm Info Correct',
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -420,31 +480,52 @@ class _IdValidationScreenState extends State<IdValidationScreen> {
     );
   }
 
-  Future<void> _updateStatus(BuildContext context, Map<String, dynamic> studentData, String newStatus, {bool isFinalRejection = false}) async {
+  Future<void> _updateStatus(
+    BuildContext context,
+    Map<String, dynamic> studentData,
+    String newStatus, {
+    bool isFinalRejection = false,
+    bool confirmInfo = false,
+  }) async {
     final String? uid = studentData['uid'];
     if (uid == null) return;
     try {
       final String remarks = _remarksController.text.trim();
+      final bool isConfirmAction = newStatus == 'Verified' && confirmInfo;
+      final String nowIso = DateTime.now().toUtc().toIso8601String();
 
       // Get current documents map
       final Map<String, dynamic> currentDocs = (studentData['documents'] is Map)
           ? Map<String, dynamic>.from(studentData['documents'])
           : {};
 
-      // Update idValidationStatus inside documents
+      // Update idValidationStatus & admin confirmation metadata inside documents
       currentDocs['idValidationStatus'] = newStatus;
+      currentDocs['id_validation_status'] = newStatus;
+      currentDocs['corValidationStatus'] = newStatus;
+      currentDocs['cor_validation_status'] = newStatus;
+      currentDocs['idAdminConfirmed'] = isConfirmAction;
+      currentDocs['id_admin_confirmed'] = isConfirmAction;
+      currentDocs['idConfirmedAt'] = isConfirmAction ? nowIso : null;
+      currentDocs['id_confirmed_at'] = isConfirmAction ? nowIso : null;
+      currentDocs['idConfirmedBy'] = isConfirmAction ? 'Admin' : null;
+      currentDocs['id_confirmed_by'] = isConfirmAction ? 'Admin' : null;
 
       final Map<String, dynamic> updatePayload = {
+        'idValidationStatus': newStatus,
+        'id_validation_status': newStatus,
         'documents': currentDocs,
         'adminRemarks': remarks,
         'requiresResubmission': !isFinalRejection && (newStatus == 'Missing' || newStatus == 'Rejected'),
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        'updatedAt': nowIso,
       };
 
-      // Auto-calculate overall status:
-      // Only set global status to Verified when BOTH SA and ID are verified
-      final String currentSaStatus = currentDocs['saVerificationStatus']?.toString() ?? 'Pending';
-      if (newStatus == 'Verified' && (currentSaStatus == 'Verified' || currentSaStatus == 'Approved')) {
+      // Auto-calculate overall status (SA Verification also defaults to Verified unless Missing/Rejected)
+      final String currentSaLower =
+          (currentDocs['saVerificationStatus'] ?? studentData['saVerificationStatus'] ?? 'Verified')
+              .toString()
+              .toLowerCase();
+      if (newStatus == 'Verified' && currentSaLower != 'missing' && currentSaLower != 'rejected') {
         updatePayload['status'] = 'Verified';
       } else if (newStatus == 'Missing' || newStatus == 'Rejected') {
         updatePayload['status'] = newStatus;
@@ -452,7 +533,15 @@ class _IdValidationScreenState extends State<IdValidationScreen> {
 
       await Supabase.instance.client.from('students').update(updatePayload).eq('uid', uid);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('ID status updated to $newStatus')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isConfirmAction
+                  ? 'Confirmed ID & document information is correct.'
+                  : 'ID status updated to $newStatus',
+            ),
+          ),
+        );
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Update failed')));

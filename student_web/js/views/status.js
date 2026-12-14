@@ -123,11 +123,13 @@ function renderStatusTracking() {
         ? (requiresResub ? 'action' : (overallRaw.includes('reject') ? 'rejected' : 'done'))
         : 'pending-upload';
 
-    const saStatusRaw = pickNonEmpty([profile.saVerificationStatus, profile.sa_verification_status, docs.saVerificationStatus]);
-    const stage3State = normalizeStageState(saStatusRaw, { hasSubmitted, fallbackDone: overallVerified });
+    const saStatusRaw = pickNonEmpty([profile.saVerificationStatus, profile.sa_verification_status, docs.saVerificationStatus, docs.sa_verification_status]);
+    const saConfirmed = docs.saAdminConfirmed === true || docs.sa_admin_confirmed === true;
+    const stage3State = normalizeStageState(saStatusRaw, { hasSubmitted, fallbackDone: overallVerified || hasSubmitted });
 
-    const idStatusRaw = pickNonEmpty([profile.idValidationStatus, profile.id_validation_status, docs.idValidationStatus]);
-    const stage4State = normalizeStageState(idStatusRaw, { hasSubmitted, fallbackDone: overallVerified });
+    const idStatusRaw = pickNonEmpty([profile.idValidationStatus, profile.id_validation_status, docs.idValidationStatus, docs.id_validation_status]);
+    const idConfirmed = docs.idAdminConfirmed === true || docs.id_admin_confirmed === true;
+    const stage4State = normalizeStageState(idStatusRaw, { hasSubmitted, fallbackDone: overallVerified || hasSubmitted });
 
     const stages = [
         {
@@ -151,27 +153,27 @@ function renderStatusTracking() {
         {
             title: '3. Savings Account (SA) Number Verification',
             subtitle: hasSubmitted
-                ? `Landbank SA Account: ${formatMaskedSa(getStudentSaNumber(profile))}${saStatusRaw ? ` • Status: ${saStatusRaw}` : ''}`
+                ? `Landbank SA Account: ${formatMaskedSa(getStudentSaNumber(profile))} • Status: ${saStatusRaw || 'Verified'}${stage3State === 'done' ? (saConfirmed ? ' • Confirmed by Admin' : ' • Auto-Verified') : ''}`
                 : 'Pending Landbank SA number submission and banking proof verification.',
             state: stage3State,
             badge: stage3State === 'done'
-                ? 'Verified'
+                ? (saConfirmed ? 'Verified • Confirmed' : 'Verified')
                 : stage3State === 'action' ? 'Needs Correction'
                     : stage3State === 'rejected' ? 'Rejected'
-                        : hasSubmitted ? (saStatusRaw || 'In Review') : 'Not Started',
+                        : hasSubmitted ? (saStatusRaw || 'Verified') : 'Not Started',
             clickable: !hasSubmitted || stage3State === 'action' || stage3State === 'rejected'
         },
         {
             title: '4. ID Card, Digital Signature & COR Validation',
             subtitle: hasSubmitted
-                ? `ID Validation: ${idStatusRaw || (overallVerified ? 'Verified' : 'Pending Review')} • COR: ${docs.corValidated ? 'AI Verified' : (docs.corUrl ? 'Uploaded' : 'Not Uploaded')}`
+                ? `ID Validation: ${idStatusRaw || 'Verified'}${stage4State === 'done' ? (idConfirmed ? ' • Confirmed by Admin' : ' • Auto-Verified') : ''} • COR: ${docs.corValidated ? 'AI Verified' : (docs.corUrl ? 'Uploaded' : 'Not Uploaded')}`
                 : 'Pending School ID validation sticker, digital signature, and COR verification.',
             state: stage4State,
             badge: stage4State === 'done'
-                ? 'Validated'
+                ? (idConfirmed ? 'Verified • Confirmed' : 'Verified')
                 : stage4State === 'action' ? 'Needs Correction'
                     : stage4State === 'rejected' ? 'Rejected'
-                        : hasSubmitted ? (idStatusRaw || 'In Review') : 'Not Started',
+                        : hasSubmitted ? (idStatusRaw || 'Verified') : 'Not Started',
             clickable: !hasSubmitted || stage4State === 'action' || stage4State === 'rejected'
         }
     ];

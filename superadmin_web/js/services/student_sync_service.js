@@ -339,7 +339,7 @@ export class StudentSyncService {
         if (!existing) return false;
 
         // 1. Explicit submission timestamp
-        const submittedAt = existing.submittedAt || existing.submitted_at || existing.documents?.lastSubmittedAt;
+        const submittedAt = existing.submittedAt || existing.submitted_at || existing.documents?.submittedAt || existing.documents?.lastSubmittedAt;
         if (submittedAt && String(submittedAt).trim() !== '' && String(submittedAt).trim() !== 'null') {
             return true;
         }
@@ -351,8 +351,9 @@ export class StudentSyncService {
         const hasBack = !!(existing.idBackUrl || existing.id_back_url || docs.idBackUrl || docs.id_back_url);
         const hasAtm = !!(existing.atmCardUrl || existing.atm_card_url || docs.atmCardUrl || docs.atm_card_url || docs.atmProofUrl);
         const hasDeposit = !!(existing.depositSlipUrl || existing.deposit_slip_url || docs.depositSlipUrl || docs.deposit_slip_url);
+        const hasCor = !!(existing.corUrl || existing.cor_url || docs.corUrl || docs.cor_url);
 
-        if (hasPdf || hasFront || hasBack || hasAtm || hasDeposit) {
+        if (hasPdf || hasFront || hasBack || hasAtm || hasDeposit || hasCor) {
             return true;
         }
 
@@ -442,24 +443,24 @@ export class StudentSyncService {
             return 'Rejected';
         }
 
-        // 2b. Admin Validation: both SA and ID validated/approved, or admin explicitly approved
-        const isSaApproved = rawSaStatus === 'approved' || rawSaStatus === 'verified';
-        const isIdApproved = rawIdStatus === 'approved' || rawIdStatus === 'verified';
-        if ((isSaApproved && isIdApproved) || (existingStatus === 'approved' || existingStatus === 'verified')) {
+        // 2b. Admin explicit Missing / Resubmission request
+        if (
+            rawSaStatus === 'missing' ||
+            rawIdStatus === 'missing' ||
+            existingStatus === 'missing' ||
+            existingStatus === 'missing documents' ||
+            existing.requiresResubmission === true
+        ) {
+            return 'Missing Documents';
+        }
+
+        // 2c. Preserve explicit Approved status if already approved in Student Grantees
+        if (existingStatus === 'approved') {
             return 'Approved';
         }
 
-        // 2c. Documents submitted, awaiting Admin review and validation
-        // Check if submitted before or after active deadline configured by Super Admin
-        const rawSubmittedAt = existing.submittedAt || existing.submitted_at || docs.lastSubmittedAt || existing.updated_at;
-        if (activeDeadline && rawSubmittedAt) {
-            const subDate = new Date(rawSubmittedAt);
-            if (!isNaN(subDate.getTime()) && subDate > activeDeadline) {
-                return 'Late Submission';
-            }
-        }
-
-        return 'Pending';
+        // 2d. Automatic Verification upon submission (without requiring admin approval)
+        return 'Verified';
     }
 
     /**
@@ -504,18 +505,35 @@ export class StudentSyncService {
         let saVerificationStatus = 'No Submission Yet';
         let idValidationStatus = 'No Submission Yet';
 
-        if (status === 'Approved' || status === 'Verified') {
-            saVerificationStatus = 'Approved';
-            idValidationStatus = 'Approved';
-        } else if (status === 'Rejected') {
-            saVerificationStatus = 'Rejected';
-            idValidationStatus = 'Rejected';
-        } else if (hasSubmitted) {
-            saVerificationStatus = existingDocs.saVerificationStatus || existing.saVerificationStatus || 'Pending';
-            idValidationStatus = existingDocs.idValidationStatus || existing.idValidationStatus || 'Pending';
-        } else {
+        if (!hasSubmitted) {
             saVerificationStatus = 'No Submission Yet';
             idValidationStatus = 'No Submission Yet';
+        } else {
+            const rawSaLower = String(
+                existingDocs.saVerificationStatus ||
+                existingDocs.sa_verification_status ||
+                existing.saVerificationStatus ||
+                existing.sa_verification_status ||
+                ''
+            ).toLowerCase().trim();
+            const rawIdLower = String(
+                existingDocs.idValidationStatus ||
+                existingDocs.id_validation_status ||
+                existing.idValidationStatus ||
+                existing.id_validation_status ||
+                ''
+            ).toLowerCase().trim();
+
+            if (status === 'Rejected') {
+                saVerificationStatus = rawSaLower === 'missing' ? 'Missing' : 'Rejected';
+                idValidationStatus = rawIdLower === 'missing' ? 'Missing' : 'Rejected';
+            } else {
+                // Automatically set to "Verified" upon submission without requiring admin approval
+                saVerificationStatus = rawSaLower === 'missing' ? 'Missing'
+                    : (rawSaLower === 'rejected' ? 'Rejected' : 'Verified');
+                idValidationStatus = rawIdLower === 'missing' ? 'Missing'
+                    : (rawIdLower === 'rejected' ? 'Rejected' : 'Verified');
+            }
         }
 
         // Check localStorage grantee batches mapping if available
@@ -656,7 +674,9 @@ export class StudentSyncService {
             ...existingDocs,
             batch: batch,
             saVerificationStatus: saVerificationStatus,
+            sa_verification_status: saVerificationStatus,
             idValidationStatus: idValidationStatus,
+            id_validation_status: idValidationStatus,
             saNumber: saNumber
         };
 

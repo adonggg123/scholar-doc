@@ -15,6 +15,7 @@ class SchemaRegistry
     public const TABLE_ALIASES = [
         'students' => 'student_grantees',
         'presence' => 'student_grantees',
+        'scholar_masterlist' => 'new_grantees_masterlist',
     ];
 
     /**
@@ -51,15 +52,6 @@ class SchemaRegistry
             'id', 'student_id', 'last_name', 'first_name', 'middle_name', 'name',
             'course', 'batch', 'academic_year', 'semester', 'scholarship_name',
             'created_at', 'updated_at',
-        ],
-        'scholar_masterlist' => [
-            'id', 'student_id', 'last_name', 'first_name', 'middle_name', 'name',
-            'course', 'batch', 'academic_year', 'semester', 'scholarship_name',
-            'created_at', 'updated_at',
-        ],
-        'non_qualified_masterlist' => [
-            'id', 'last_name', 'first_name', 'middle_name', 'name',
-            'batch', 'reason', 'created_at', 'updated_at',
         ],
         'annex_form_2' => [
             'id', 'control_number', 'student_number', 'tes_application_number',
@@ -227,8 +219,6 @@ class SchemaRegistry
         'student_grantees' => ['submitted_at', 'last_seen', 'email_sent_at', 'sms_sent_at', 'created_at', 'updated_at'],
         'school_students' => ['created_at', 'updated_at'],
         'new_grantees_masterlist' => ['created_at', 'updated_at'],
-        'scholar_masterlist' => ['created_at', 'updated_at'],
-        'non_qualified_masterlist' => ['created_at', 'updated_at'],
         'annex_form_2' => ['created_at', 'updated_at'],
         'annex_form_3' => ['created_at', 'updated_at'],
         'announcements' => ['createdAt', 'push_sent_at', 'sms_sent_at'],

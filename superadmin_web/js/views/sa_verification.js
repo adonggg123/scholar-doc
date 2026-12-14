@@ -1,6 +1,7 @@
 // js/views/sa_verification.js
 import { SmsNotificationService } from '../services/sms_notification_service.js';
 import { StudentSyncService } from '../services/student_sync_service.js';
+import { DocumentDownloadService } from '../services/document_download_service.js';
 const supabase = window.supabaseClient;
 
 let allImportedStudents = [];
@@ -8,6 +9,84 @@ let saStudents = [];
 let filteredSaStudents = [];
 let selectedIndex = 0;
 let isUpdating = false;
+const autoPersistedSaUids = new Set();
+
+function getEffectiveSaStatus(s) {
+    if (!s) return 'Verified';
+    const raw = s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || '';
+    const lower = String(raw).toLowerCase().trim();
+    if (lower === 'missing') return 'Missing';
+    if (lower === 'rejected') return 'Rejected';
+    // Automatically set SA Verification status to "Verified" without requiring admin approval
+    return 'Verified';
+}
+
+function isSaAdminConfirmed(s) {
+    if (!s) return false;
+    const docs = s.documents || {};
+    return docs.saAdminConfirmed === true || docs.sa_admin_confirmed === true || s.saAdminConfirmed === true;
+}
+
+function getSaConfirmationMeta(s) {
+    const docs = s?.documents || {};
+    return {
+        confirmed: isSaAdminConfirmed(s),
+        confirmedAt: docs.saConfirmedAt || docs.sa_confirmed_at || null,
+        confirmedBy: docs.saConfirmedBy || docs.sa_confirmed_by || 'Super Admin'
+    };
+}
+
+function formatConfirmationTimestamp(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+async function autoPersistPendingSaVerifications(students = []) {
+    for (const s of students) {
+        if (!s || !s.uid || autoPersistedSaUids.has(s.uid)) continue;
+        const raw = s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || '';
+        const lower = String(raw).toLowerCase().trim();
+        if (lower === 'verified' || lower === 'approved' || lower === 'missing' || lower === 'rejected') continue;
+
+        autoPersistedSaUids.add(s.uid);
+        const nowIso = new Date().toISOString();
+        const currentDocs = s.documents || {};
+        const updatedDocs = {
+            ...currentDocs,
+            saVerificationStatus: 'Verified',
+            sa_verification_status: 'Verified'
+        };
+        const currentIdLower = String(
+            s.idValidationStatus || s.id_validation_status || currentDocs.idValidationStatus || currentDocs.id_validation_status || ''
+        ).toLowerCase().trim();
+        const currentOverallLower = String(s.status || '').toLowerCase().trim();
+        const nextOverall = (currentIdLower === 'missing' || currentOverallLower === 'missing' || currentOverallLower === 'missing documents')
+            ? 'Missing Documents'
+            : ((currentIdLower === 'rejected' || currentOverallLower === 'rejected')
+                ? 'Rejected'
+                : (currentOverallLower === 'approved' ? 'Approved' : 'Verified'));
+
+        s.saVerificationStatus = 'Verified';
+        s.sa_verification_status = 'Verified';
+        s.status = nextOverall;
+        s.documents = updatedDocs;
+
+        try {
+            await supabase.from('student_grantees').update({
+                status: nextOverall,
+                saVerificationStatus: 'Verified',
+                sa_verification_status: 'Verified',
+                documents: updatedDocs,
+                updatedAt: nowIso,
+                updated_at: nowIso
+            }).eq('uid', s.uid);
+        } catch (err) {
+            console.warn('Auto-persist SA Verified notice:', err);
+        }
+    }
+}
 
 // ── Helper: Extract Authentic SA Number without Truthy 'N/A' Trap ─────
 function extractSaNumber(s) {
@@ -83,6 +162,9 @@ async function loadSaQueue() {
         // Filter students who have submitted SA number, ATM card, or deposit slip
         saStudents = (data || []).filter(s => hasSaSubmission(s));
 
+        // Automatically persist "Verified" for any submitted SA record still marked Pending/unset
+        autoPersistPendingSaVerifications(saStudents);
+
         // Compute duplicate mapping across the whole pool
         computeDuplicateMap();
 
@@ -154,7 +236,7 @@ function updateKpis() {
     let duplicates = 0;
 
     saStudents.forEach(s => {
-        const status = s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || s.status || 'Pending';
+        const status = getEffectiveSaStatus(s);
         if (status === 'Verified' || status === 'Approved') {
             verified++;
         } else if (status === 'Missing') {
@@ -264,7 +346,8 @@ function filterSaQueue() {
         const studentId = (s.studentId || s.student_no || s.id || '').toLowerCase();
         const sa = extractSaNumber(s).toLowerCase();
         const course = (s.course || s.program_name || '').toUpperCase();
-        const status = s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || 'Pending';
+        const status = getEffectiveSaStatus(s);
+        const confirmed = isSaAdminConfirmed(s);
         const isDup = isStudentDuplicate(s);
 
         // Search Match
@@ -282,10 +365,12 @@ function filterSaQueue() {
 
         // Status Match
         let matchStatus = true;
-        if (statusFilter === 'Pending') {
-            matchStatus = status === 'Pending' || (!s.documents?.saVerificationStatus && !s.documents?.sa_verification_status);
-        } else if (statusFilter === 'Verified') {
+        if (statusFilter === 'Verified') {
             matchStatus = status === 'Verified' || status === 'Approved';
+        } else if (statusFilter === 'Unconfirmed') {
+            matchStatus = (status === 'Verified' || status === 'Approved') && !confirmed;
+        } else if (statusFilter === 'Confirmed') {
+            matchStatus = (status === 'Verified' || status === 'Approved') && confirmed;
         } else if (statusFilter === 'Missing') {
             matchStatus = status === 'Missing';
         } else if (statusFilter === 'Rejected') {
@@ -362,7 +447,8 @@ function renderQueue() {
         const course = s.course || s.program_name || 'N/A';
         const sa = extractSaNumber(s) || 'Not Provided';
         const photo = s.profilePictureUrl || s.profile_picture_url || s.profileImageUrl || s.photoUrl || s.photoURL;
-        const status = s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || 'Pending';
+        const status = getEffectiveSaStatus(s);
+        const confirmed = isSaAdminConfirmed(s);
         const isDup = isStudentDuplicate(s);
 
         // Status Badge Chip
@@ -374,9 +460,15 @@ function renderQueue() {
                 </span>
             `;
         } else if (status === 'Verified' || status === 'Approved') {
+            const confirmPill = confirmed
+                ? `<span style="padding: 2px 7px; border-radius: 6px; background: rgba(37, 99, 235, 0.12); color: #2563EB; border: 1px solid rgba(37, 99, 235, 0.3); font-size: 9px; font-weight: 800; display: inline-flex; align-items: center; gap: 3px;"><i class="icon-shield-check" style="font-size: 10px;"></i> CONFIRMED</span>`
+                : `<span style="padding: 2px 7px; border-radius: 6px; background: rgba(245, 158, 11, 0.12); color: #D97706; border: 1px solid rgba(245, 158, 11, 0.3); font-size: 9px; font-weight: 800; display: inline-flex; align-items: center; gap: 3px;"><i class="icon-clock" style="font-size: 10px;"></i> TO CONFIRM</span>`;
             statusBadgeHtml = `
-                <span style="padding: 2px 7px; border-radius: 6px; background: rgba(16, 185, 129, 0.12); color: #10B981; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 9px; font-weight: 800; display: inline-flex; align-items: center; gap: 3px;">
-                    <i class="icon-check" style="font-size: 10px;"></i> VERIFIED
+                <span style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                    <span style="padding: 2px 7px; border-radius: 6px; background: rgba(16, 185, 129, 0.12); color: #10B981; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 9px; font-weight: 800; display: inline-flex; align-items: center; gap: 3px;">
+                        <i class="icon-check" style="font-size: 10px;"></i> VERIFIED
+                    </span>
+                    ${confirmPill}
                 </span>
             `;
         } else if (status === 'Missing') {
@@ -385,16 +477,10 @@ function renderQueue() {
                     <i class="icon-alert-circle" style="font-size: 10px;"></i> MISSING
                 </span>
             `;
-        } else if (status === 'Rejected') {
+        } else {
             statusBadgeHtml = `
                 <span style="padding: 2px 7px; border-radius: 6px; background: rgba(107, 114, 128, 0.12); color: #6B7280; border: 1px solid rgba(107, 114, 128, 0.3); font-size: 9px; font-weight: 800;">
                     REJECTED
-                </span>
-            `;
-        } else {
-            statusBadgeHtml = `
-                <span style="padding: 2px 7px; border-radius: 6px; background: rgba(245, 158, 11, 0.12); color: #D97706; border: 1px solid rgba(245, 158, 11, 0.3); font-size: 9px; font-weight: 800; display: inline-flex; align-items: center; gap: 3px;">
-                    <i class="icon-clock" style="font-size: 10px;"></i> PENDING
                 </span>
             `;
         }
@@ -474,7 +560,66 @@ function renderPanel() {
     const year = s.year || s.year_level || 'N/A';
     const photo = s.profilePictureUrl || s.profile_picture_url || s.profileImageUrl || s.photoUrl || s.photoURL;
     const currentRemarks = s.adminRemarks || s.admin_remarks || '';
-    const status = s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || 'Pending';
+    const status = getEffectiveSaStatus(s);
+    const confirmMeta = getSaConfirmationMeta(s);
+    const confirmedTimeLabel = formatConfirmationTimestamp(confirmMeta.confirmedAt);
+
+    let verificationStatusBannerHtml = '';
+    if (status === 'Verified' && confirmMeta.confirmed) {
+        verificationStatusBannerHtml = `
+            <div style="padding: 12px 14px; border-radius: 12px; background: rgba(16, 185, 129, 0.09); border: 1.5px solid rgba(16, 185, 129, 0.3); margin-bottom: 14px; display: flex; align-items: flex-start; gap: 10px;">
+                <i class="icon-shield-check" style="font-size: 18px; color: #059669; flex-shrink: 0; margin-top: 1px;"></i>
+                <div style="flex: 1;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                        <span style="font-size: 12px; font-weight: 800; color: #059669;">Status: Verified • Information Confirmed</span>
+                        <span style="padding: 2px 8px; border-radius: 12px; background: rgba(37, 99, 235, 0.12); color: #2563EB; font-size: 10px; font-weight: 800;">CONFIRMED</span>
+                    </div>
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: 3px; line-height: 1.4;">
+                        Confirmed correct by <strong>${confirmMeta.confirmedBy}</strong>${confirmedTimeLabel ? ` on ${confirmedTimeLabel}` : ''}.
+                    </div>
+                </div>
+            </div>
+        `;
+    } else if (status === 'Verified') {
+        verificationStatusBannerHtml = `
+            <div style="padding: 12px 14px; border-radius: 12px; background: rgba(37, 99, 235, 0.06); border: 1.5px solid rgba(37, 99, 235, 0.25); margin-bottom: 14px; display: flex; align-items: flex-start; gap: 10px;">
+                <i class="icon-check-circle" style="font-size: 18px; color: #10B981; flex-shrink: 0; margin-top: 1px;"></i>
+                <div style="flex: 1;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                        <span style="font-size: 12px; font-weight: 800; color: var(--text-primary);">Status: Verified (Automatic)</span>
+                        <span style="padding: 2px 8px; border-radius: 12px; background: rgba(245, 158, 11, 0.15); color: #B45309; font-size: 10px; font-weight: 800;">AWAITING CONFIRMATION</span>
+                    </div>
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: 3px; line-height: 1.4;">
+                        Automatically marked Verified upon submission. Review the SA number and banking proof below, then confirm that the submitted information is correct.
+                    </div>
+                </div>
+            </div>
+        `;
+    } else if (status === 'Missing') {
+        verificationStatusBannerHtml = `
+            <div style="padding: 12px 14px; border-radius: 12px; background: rgba(249, 115, 22, 0.08); border: 1.5px solid rgba(249, 115, 22, 0.3); margin-bottom: 14px; display: flex; align-items: flex-start; gap: 10px;">
+                <i class="icon-alert-circle" style="font-size: 18px; color: #EA580C; flex-shrink: 0; margin-top: 1px;"></i>
+                <div style="flex: 1;">
+                    <div style="font-size: 12px; font-weight: 800; color: #EA580C;">Status: Missing — Resubmission Requested</div>
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: 3px; line-height: 1.4;">
+                        Student was asked to resubmit corrected SA details, or you may confirm the current submission as correct below.
+                    </div>
+                </div>
+            </div>
+        `;
+    } else {
+        verificationStatusBannerHtml = `
+            <div style="padding: 12px 14px; border-radius: 12px; background: rgba(239, 68, 68, 0.08); border: 1.5px solid rgba(239, 68, 68, 0.3); margin-bottom: 14px; display: flex; align-items: flex-start; gap: 10px;">
+                <i class="icon-x-circle" style="font-size: 18px; color: #DC2626; flex-shrink: 0; margin-top: 1px;"></i>
+                <div style="flex: 1;">
+                    <div style="font-size: 12px; font-weight: 800; color: #DC2626;">Status: Rejected</div>
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: 3px; line-height: 1.4;">
+                        This SA submission was previously rejected. You may confirm it as correct below if resolved.
+                    </div>
+                </div>
+            </div>
+        `;
+    }
 
     // Queue Navigation Counts
     const currentPos = selectedIndex + 1;
@@ -709,6 +854,9 @@ function renderPanel() {
 
             <hr style="border: none; border-top: 1px solid var(--border-color); margin: 16px 0;">
 
+            <!-- Auto-Verified & Admin Confirmation Status Banner -->
+            ${verificationStatusBannerHtml}
+
             <!-- Land Bank SA Number Card -->
             <div style="padding: 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(15, 50, 96, 0.04), rgba(212, 175, 55, 0.06)); border: 1px solid var(--border-color); margin-bottom: 14px;">
                 <div style="font-size: 11px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Submitted Statement of Account (SA)</div>
@@ -743,7 +891,7 @@ function renderPanel() {
                     <!-- Download ZIP button -->
                     <button id="btn-download-zip" class="btn" onclick="downloadSelectedStudentZip()"
                             style="background: linear-gradient(135deg, #0F3260, #1E3A8A); color: white; border: none; padding: 10px 12px; border-radius: 10px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; box-shadow: 0 4px 12px rgba(15, 50, 96, 0.2); transition: all 0.2s;"
-                            title="Download all student document files compressed in a ZIP archive">
+                            title="Select which of the 5 requirements to download in organized folders">
                         <i class="icon-file-archive" style="font-size: 15px; color: #FBC02D;"></i>
                         <span>Download ZIP</span>
                     </button>
@@ -774,13 +922,16 @@ function renderPanel() {
                       style="width: 100%; height: 75px; padding: 12px 14px; border: 1.5px solid var(--border-color); border-radius: 10px; background: var(--surface-color); color: var(--text-primary); font-family: inherit; font-size: 12px; font-weight: 500; resize: none; margin-bottom: 16px; outline: none; transition: border-color 0.2s;"
                       onfocus="this.style.borderColor='var(--primary-color)'" onblur="this.style.borderColor='var(--border-color)'">${currentRemarks}</textarea>
 
-            <!-- Verification Action Buttons -->
+            <!-- Verification & Admin Confirmation Action Buttons -->
             <div style="display: flex; flex-direction: column; gap: 8px;">
-                <!-- Mark Verified Button -->
-                <button class="btn sa-action-btn" 
-                        style="width: 100%; background: linear-gradient(135deg, #10B981, #059669); color: white; border: none; padding: 11px; border-radius: 10px; font-size: 13px; font-weight: 800;" 
-                        onclick="updateSaStatus('Verified')">
-                    <i class="icon-check-circle" style="font-size: 16px;"></i> Mark as Verified
+                <!-- Admin Confirm Correct Information Button -->
+                <button class="btn sa-action-btn"
+                        style="width: 100%; ${confirmMeta.confirmed && status === 'Verified'
+                            ? 'background: rgba(16, 185, 129, 0.12); color: #059669; border: 1.5px solid #10B981;'
+                            : 'background: linear-gradient(135deg, #10B981, #059669); color: white; border: none;'} padding: 11px; border-radius: 10px; font-size: 13px; font-weight: 800;"
+                        onclick="confirmSaInformation()">
+                    <i class="${confirmMeta.confirmed && status === 'Verified' ? 'icon-check-circle' : 'icon-shield-check'}" style="font-size: 16px;"></i>
+                    ${confirmMeta.confirmed && status === 'Verified' ? 'Information Confirmed — Save Remarks' : 'Confirm Submitted Info is Correct'}
                 </button>
 
                 <!-- Mark Missing Button -->
@@ -869,13 +1020,21 @@ window.closeSaLightbox = function () {
     if (modal) modal.style.display = 'none';
 };
 
-// ── Update SA Status ────────────────────────────────────────────────
-window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
+// ── Confirm SA Information Correct (Admin Action) ───────────────────
+window.confirmSaInformation = async function () {
+    return window.updateSaStatus('Verified', false, { confirmInfo: true });
+};
+
+// ── Update SA Status / Confirm SA Info ──────────────────────────────
+window.updateSaStatus = async function (newStatus, isFinalRejection = false, options = {}) {
     if (isUpdating) return;
     const s = filteredSaStudents[selectedIndex];
     if (!s || !s.uid) return;
 
     const remarks = (document.getElementById('sa-remarks')?.value || '').trim();
+    const isConfirmAction = newStatus === 'Verified' && options.confirmInfo !== false;
+    const nowIso = new Date().toISOString();
+    const adminActor = window.currentAdmin?.displayRole || window.currentAdmin?.username || 'Super Admin';
 
     isUpdating = true;
     try {
@@ -884,25 +1043,32 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
         const updatedDocs = {
             ...currentDocs,
             saVerificationStatus: newStatus,
-            sa_verification_status: newStatus
+            sa_verification_status: newStatus,
+            saAdminConfirmed: isConfirmAction ? true : false,
+            sa_admin_confirmed: isConfirmAction ? true : false,
+            saConfirmedAt: isConfirmAction ? nowIso : null,
+            sa_confirmed_at: isConfirmAction ? nowIso : null,
+            saConfirmedBy: isConfirmAction ? adminActor : null,
+            sa_confirmed_by: isConfirmAction ? adminActor : null
         };
         if (actualSa) {
             updatedDocs.saNumber = actualSa;
             updatedDocs.sa_number = actualSa;
         }
 
-        const currentIdStatus = s.idValidationStatus || s.id_validation_status || currentDocs.idValidationStatus || currentDocs.id_validation_status || 'Pending';
+        const currentIdRaw = s.idValidationStatus || s.id_validation_status || currentDocs.idValidationStatus || currentDocs.id_validation_status || 'Verified';
+        const currentIdStatus = String(currentIdRaw).toLowerCase().trim() === 'missing'
+            ? 'Missing'
+            : (String(currentIdRaw).toLowerCase().trim() === 'rejected' ? 'Rejected' : 'Verified');
 
-        let calculatedStatus = 'Pending';
+        let calculatedStatus = 'Verified';
         if (newStatus === 'Verified') {
-            if (currentIdStatus === 'Verified' || currentIdStatus === 'Approved') {
-                calculatedStatus = 'Verified';
-            } else if (currentIdStatus === 'Missing') {
+            if (currentIdStatus === 'Missing') {
                 calculatedStatus = 'Missing Documents';
             } else if (currentIdStatus === 'Rejected') {
                 calculatedStatus = 'Rejected';
             } else {
-                calculatedStatus = 'Pending';
+                calculatedStatus = (String(s.status || '').toLowerCase() === 'approved') ? 'Approved' : 'Verified';
             }
         } else if (newStatus === 'Missing') {
             calculatedStatus = 'Missing Documents';
@@ -920,8 +1086,8 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
             adminRemarks: remarks,
             admin_remarks: remarks,
             requiresResubmission: needsResubmission,
-            updatedAt: new Date().toISOString(),
-            updated_at: new Date().toISOString()
+            updatedAt: nowIso,
+            updated_at: nowIso
         };
         if (actualSa) {
             updatePayload.saNumber = actualSa;
@@ -936,7 +1102,7 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
                 admin_remarks: remarks,
                 adminRemarks: remarks,
                 requiresResubmission: needsResubmission,
-                updated_at: new Date().toISOString()
+                updated_at: nowIso
             };
             if (actualSa) {
                 fallbackPayload.sa_number = actualSa;
@@ -951,13 +1117,13 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
             s.saNumber = actualSa;
             s.sa_number = actualSa;
 
-            // Sync approved SA number to annex_form_2
+            // Sync SA number to annex_form_2
             const stdNo = s.student_no || s.studentId;
             if (stdNo && actualSa.toUpperCase() !== 'N/A') {
                 try {
                     await supabase.from('annex_form_2').update({
                         tes_application_number: actualSa,
-                        updated_at: new Date().toISOString()
+                        updated_at: nowIso
                     }).eq('student_number', stdNo);
                 } catch (annexErr) {
                     console.warn('Could not sync SA number to annex_form_2:', annexErr);
@@ -969,10 +1135,12 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
         try {
             await supabase.from('audit_logs').insert([{
                 adminId: (await supabase.auth.getUser()).data.user?.id || 'unknown',
-                adminName: 'Admin',
-                action: `Verified student SA Number: ${newStatus}`,
+                adminName: adminActor,
+                action: isConfirmAction
+                    ? `Confirmed student SA information is correct`
+                    : `Updated student SA Verification status: ${newStatus}`,
                 targetUser: s.uid,
-                timestamp: new Date().toISOString()
+                timestamp: nowIso
             }]);
         } catch (auditErr) {
             console.warn('Could not write audit log:', auditErr);
@@ -983,9 +1151,11 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
         let message = '';
         let type = 'info';
 
-        if (newStatus === 'Verified') {
-            title = 'SA Verification Approved';
-            message = 'Your Land Bank SA Number has been verified and approved by the administrator.';
+        if (isConfirmAction) {
+            title = 'SA Information Confirmed';
+            message = remarks
+                ? `Your submitted Land Bank SA Number and banking proof have been confirmed correct by the administrator. Note: ${remarks}`
+                : 'Your submitted Land Bank SA Number and banking proof have been confirmed correct by the administrator.';
             type = 'success';
         } else if (newStatus === 'Missing') {
             title = 'SA Verification Missing Documents';
@@ -1008,18 +1178,18 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
                 message: message,
                 type: type,
                 isRead: false,
-                timestamp: new Date().toISOString()
+                timestamp: nowIso
             }]);
-
-
 
             // Log activity notification for Super Admin
             if (window.SuperAdminNotificationService) {
                 await window.SuperAdminNotificationService.notifyStatusChange({
-                    title: `SA Verification: ${newStatus}`,
-                    message: `Marked SA Number as ${newStatus} for ${s.fullName || s.full_name || 'student'}.`,
+                    title: isConfirmAction ? 'SA Verification: Confirmed Correct' : `SA Verification: ${newStatus}`,
+                    message: isConfirmAction
+                        ? `Confirmed submitted SA Number information is correct for ${s.fullName || s.full_name || 'student'}.`
+                        : `Marked SA Number as ${newStatus} for ${s.fullName || s.full_name || 'student'}.`,
                     type: newStatus === 'Verified' ? 'success' : 'warning',
-                    metadata: { studentId: s.studentId, studentNo: s.student_no, status: newStatus }
+                    metadata: { studentId: s.studentId, studentNo: s.student_no, status: newStatus, confirmed: isConfirmAction }
                 });
             }
         } catch (notifErr) {
@@ -1047,9 +1217,18 @@ window.updateSaStatus = async function (newStatus, isFinalRejection = false) {
         }
 
         if (window.showToast) {
-            window.showToast(`Updated ${s.fullName || s.full_name || 'student'} to ${newStatus}.`, 'check-circle');
+            window.showToast(
+                isConfirmAction
+                    ? `Confirmed SA information is correct for ${s.fullName || s.full_name || 'student'}.`
+                    : `Updated ${s.fullName || s.full_name || 'student'} to ${newStatus}.`,
+                'check-circle'
+            );
         } else {
-            alert(`Student ${s.fullName || s.full_name} status updated to ${newStatus}.`);
+            alert(
+                isConfirmAction
+                    ? `Confirmed SA information is correct for ${s.fullName || s.full_name}.`
+                    : `Student ${s.fullName || s.full_name} status updated to ${newStatus}.`
+            );
         }
 
         // Reload SA Queue
@@ -1226,7 +1405,8 @@ function generateStudentSummaryText(s, docItems) {
     const course = s.course || s.program_name || 'N/A';
     const year = s.year || s.year_level || 'N/A';
     const sa = (s.saNumber || s.sa_number || s.documents?.saNumber || s.documents?.sa_number || 'N/A').toString();
-    const status = (s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || s.status || 'Pending').toUpperCase();
+    const status = getEffectiveSaStatus(s).toUpperCase();
+    const confirmLabel = isSaAdminConfirmed(s) ? 'CONFIRMED CORRECT BY ADMIN' : 'AUTO-VERIFIED (AWAITING ADMIN CONFIRMATION)';
     const email = s.email || s.emailAddress || 'N/A';
     const phone = s.phone || s.phoneNumber || s.mobileNumber || s.mobile || 'N/A';
     const remarks = s.adminRemarks || s.admin_remarks || 'None';
@@ -1251,6 +1431,7 @@ LAND BANK STATEMENT OF ACCOUNT (SA) DETAILS:
 SA Account Number  : ${sa}
 Servicing Bank     : Land Bank of the Philippines (LBP)
 Verification Status: ${status}
+Admin Confirmation : ${confirmLabel}
 Admin Remarks      : ${remarks}
 
 DOCUMENT ATTACHMENTS IN THIS ARCHIVE:
@@ -1313,7 +1494,7 @@ async function generateStudentPdfBlob(s) {
     const email = s.email || s.emailAddress || 'N/A';
     const mobile = s.phone || s.phoneNumber || s.mobileNumber || s.mobile || 'N/A';
     const gender = s.gender || 'N/A';
-    const status = (s.documents?.saVerificationStatus || s.documents?.sa_verification_status || s.saVerificationStatus || s.sa_verification_status || s.status || 'Pending').toUpperCase();
+    const status = getEffectiveSaStatus(s).toUpperCase();
     const sa = (s.saNumber || s.sa_number || s.documents?.saNumber || s.documents?.sa_number || s.familyDetails?.saNumber || 'N/A').toString();
 
     // Box background
@@ -1567,7 +1748,7 @@ async function generateStudentPdfBlob(s) {
     return doc.output('blob');
 }
 
-// ── Download Actions (Single Student) ────────────────────────────────
+// ── Download Actions (Single Student — Requirement Checkbox Selector) ──
 
 window.downloadSelectedStudentZip = async function () {
     const s = filteredSaStudents[selectedIndex];
@@ -1576,78 +1757,11 @@ window.downloadSelectedStudentZip = async function () {
         return;
     }
 
-    const btn = document.getElementById('btn-download-zip');
-    const origHtml = btn ? btn.innerHTML : '';
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = `<i class="icon-loader" style="font-size: 13px; animation: spin 1s linear infinite; display: inline-block;"></i> <span>Zipping...</span>`;
-    }
-
-    try {
-        const JSZip = window.JSZip;
-        const saveAs = window.saveAs || window.FileSaver?.saveAs;
-        if (!JSZip || !saveAs) {
-            alert('ZIP export utility (JSZip / FileSaver) is loading. Please refresh and try again.');
-            return;
-        }
-
-        const zip = new JSZip();
-        const prefix = formatStudentFilePrefix(s);
-        const folder = zip.folder(prefix);
-
-        // 1. Gather all documents
-        const docItems = getStudentDocumentUrls(s);
-        let addedFilesCount = 0;
-
-        for (const item of docItems) {
-            try {
-                const blob = await fetchMediaBlob(item.url);
-                let ext = 'jpg';
-                const urlLower = item.url.toLowerCase();
-                if (urlLower.includes('.pdf') || (item.defaultName || '').toLowerCase().endsWith('.pdf')) ext = 'pdf';
-                else if (urlLower.includes('.png')) ext = 'png';
-                else if (urlLower.includes('.webp')) ext = 'webp';
-
-                const cleanName = `${item.label}.${ext}`;
-                folder.file(cleanName, blob);
-                addedFilesCount++;
-            } catch (err) {
-                console.warn(`Could not fetch document ${item.label} for student:`, err);
-            }
-        }
-
-        // 2. Generate and add the official PDF dossier into the ZIP
-        try {
-            const pdfBlob = await generateStudentPdfBlob(s);
-            if (pdfBlob) {
-                folder.file(`${prefix}_SA_Dossier.pdf`, pdfBlob);
-                addedFilesCount++;
-            }
-        } catch (pdfErr) {
-            console.warn('Could not compile PDF dossier for ZIP:', pdfErr);
-        }
-
-        // 3. Add text summary
-        const summaryText = generateStudentSummaryText(s, docItems);
-        folder.file(`${prefix}_Summary.txt`, summaryText);
-
-        // 4. Generate ZIP archive and trigger download
-        const zipBlob = await zip.generateAsync({ type: 'blob' });
-        saveAs(zipBlob, `${prefix}_SA_Documents.zip`);
-
-        if (window.showToast) {
-            window.showToast(`ZIP package downloaded successfully for ${s.fullName || 'student'}`, 'check-circle');
-        }
-    } catch (e) {
-        console.error('Error generating student ZIP:', e);
-        alert('Failed to generate ZIP archive: ' + (e.message || e));
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = origHtml;
-            if (window.lucide) window.lucide.createIcons();
-        }
-    }
+    DocumentDownloadService.openRequirementDownloadModal({
+        students: [s],
+        title: 'Download Student Requirements (ZIP)',
+        supabaseClient: supabase
+    });
 };
 
 window.downloadSelectedStudentPdf = async function () {
@@ -1727,92 +1841,61 @@ function updateSaDownloadProgress(pct, stageText, title, stage) {
 }
 
 window.downloadAllSaDocuments = async function () {
-    const JSZip = window.JSZip;
-    const saveAs = window.saveAs || window.FileSaver?.saveAs;
-    if (!JSZip || !saveAs) {
-        alert('ZIP export utility (JSZip / FileSaver) is not loaded.');
-        return;
+    const query = (document.getElementById('sa-search-input')?.value || '').toLowerCase().trim();
+    const batchFilter = document.getElementById('sa-filter-batch')?.value || 'All';
+    const courseFilter = document.getElementById('sa-filter-course')?.value || 'All';
+    const statusFilter = document.getElementById('sa-filter-status')?.value || 'All';
+
+    let basePool = allImportedStudents;
+
+    // Fallback to querying student_grantees directly if local list hasn't loaded yet
+    if (!Array.isArray(basePool) || basePool.length === 0) {
+        try {
+            let res = await supabase
+                .from('student_grantees')
+                .select('*')
+                .order('created_at', { ascending: false });
+            if (res.error) {
+                res = await supabase.from('student_grantees').select('*').order('createdAt', { ascending: false });
+            }
+            if (res.error) {
+                res = await supabase.from('student_grantees').select('*');
+            }
+            if (!res.error && Array.isArray(res.data)) {
+                basePool = res.data;
+            }
+        } catch (err) {
+            console.warn('Fallback student_grantees query failed during download:', err);
+        }
     }
 
-    const studentsWithDocs = filteredSaStudents.filter(s => getStudentDocumentUrls(s).length > 0 || (s.saNumber || s.sa_number));
-    if (studentsWithDocs.length === 0) {
-        if (window.showToast) {
-            window.showToast('No students with documents found in the current queue.', 'alert-circle');
-        } else {
-            alert('No students with documents found in the current queue.');
-        }
-        return;
-    }
-
-    openSaDownloadModal();
-    updateSaDownloadProgress(5, 'Preparing document download batch...', 'Compiling SA Archive', 'Step 1/4 • Preparing');
-
-    const zip = new JSZip();
-    let successCount = 0;
-    const total = studentsWithDocs.length;
-    const BATCH_SIZE = 4;
-
-    try {
-        for (let i = 0; i < total; i += BATCH_SIZE) {
-            const batch = studentsWithDocs.slice(i, i + BATCH_SIZE);
-            await Promise.all(batch.map(async (student) => {
-                const prefix = formatStudentFilePrefix(student);
-                const studentFolder = zip.folder(prefix);
-                const docItems = getStudentDocumentUrls(student);
-
-                for (const item of docItems) {
-                    try {
-                        const blob = await fetchMediaBlob(item.url);
-                        let ext = 'jpg';
-                        const urlLower = item.url.toLowerCase();
-                        if (urlLower.includes('.pdf') || (item.defaultName || '').toLowerCase().endsWith('.pdf')) ext = 'pdf';
-                        else if (urlLower.includes('.png')) ext = 'png';
-                        const cleanName = `${item.label}.${ext}`;
-                        studentFolder.file(cleanName, blob);
-                    } catch (err) {
-                        console.warn(`Error downloading ${item.label} for ${prefix}:`, err);
-                    }
-                }
-
-                // Also generate individual PDF dossier
-                try {
-                    const pdfBlob = await generateStudentPdfBlob(student);
-                    if (pdfBlob) studentFolder.file(`${prefix}_SA_Dossier.pdf`, pdfBlob);
-                } catch (_) {}
-
-                // Text summary
-                const summary = generateStudentSummaryText(student, docItems);
-                studentFolder.file(`${prefix}_Summary.txt`, summary);
-                successCount++;
-            }));
-
-            const processed = Math.min(i + BATCH_SIZE, total);
-            const pct = 10 + Math.round((processed / total) * 65);
-            updateSaDownloadProgress(pct, `Downloading student files (${processed}/${total})...`, 'Compiling SA Archive', `Step 2/4 • Downloading (${processed}/${total})`);
-        }
-
-        updateSaDownloadProgress(80, 'Compressing archive into ZIP format...', 'Finalizing ZIP', 'Step 3/4 • Compressing');
-        const zipBlob = await zip.generateAsync({ type: 'blob' }, (metadata) => {
-            const compPercent = 80 + Math.round((metadata.percent / 100) * 16);
-            updateSaDownloadProgress(compPercent, `Compressing files: ${Math.round(metadata.percent)}%...`, 'Finalizing ZIP', `Step 3/4 • Compressing (${Math.round(metadata.percent)}%)`);
+    // When a specific status filter is active, use the visible queue; otherwise allow downloading any of the 5 requirements across matching grantees
+    const sourcePool = (statusFilter !== 'All')
+        ? filteredSaStudents
+        : (basePool.length > 0 ? basePool : filteredSaStudents).filter(s => {
+            if (!DocumentDownloadService.hasAnyRequirementDocument(s)) return false;
+            const name = (s.fullName || s.full_name || '').toLowerCase();
+            const studentId = (s.studentId || s.student_no || s.id || '').toLowerCase();
+            const sa = extractSaNumber(s).toLowerCase();
+            const course = (s.course || s.program_name || '').toUpperCase();
+            const matchQuery = !query || name.includes(query) || studentId.includes(query) || sa.includes(query) || course.toLowerCase().includes(query);
+            let matchBatch = batchFilter === 'All';
+            if (!matchBatch) {
+                const studentBatch = resolveStudentBatch(s);
+                const sNorm = studentBatch.toLowerCase().replace(/^batch\s*/i, '');
+                const selNorm = batchFilter.trim().toLowerCase().replace(/^batch\s*/i, '');
+                matchBatch = studentBatch.toLowerCase() === batchFilter.trim().toLowerCase() || sNorm === selNorm;
+            }
+            const matchCourse = courseFilter === 'All' || course.includes(courseFilter.toUpperCase());
+            return matchQuery && matchBatch && matchCourse;
         });
 
-        updateSaDownloadProgress(99, 'Saving ZIP archive to your device...', 'Saving File', 'Step 4/4 • Saving File');
-        saveAs(zipBlob, `SA_Verification_All_Student_Documents_${new Date().toISOString().slice(0, 10)}.zip`);
-
-        updateSaDownloadProgress(100, `Successfully archived documents for ${successCount} student(s)!`, 'Download Completed!', 'Finished');
-        const actions = document.getElementById('sa-modal-actions');
-        if (actions) actions.style.display = 'flex';
-
-        if (window.showToast) {
-            window.showToast(`All documents for ${successCount} student(s) downloaded in ZIP archive.`, 'check-circle');
-        }
-    } catch (err) {
-        console.error('Bulk SA download error:', err);
-        updateSaDownloadProgress(100, 'Error: ' + err.message, 'Download Failed', 'Error');
-        const actions = document.getElementById('sa-modal-actions');
-        if (actions) actions.style.display = 'flex';
-    }
+    DocumentDownloadService.openRequirementDownloadModal({
+        students: sourcePool,
+        title: 'Download Student Requirements (ZIP)',
+        archiveFileName: `ScholarDoc_Student_Requirements_${new Date().toISOString().slice(0, 10)}.zip`,
+        supabaseClient: supabase
+    });
 };
 
 // Global Exposure for admin router

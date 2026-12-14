@@ -33,20 +33,12 @@ let uploadedSchoolFile = null;
 
 let verifiedForm2List = [];
 let verifiedForm3List = [];
-let studentExistList = [];
 let needsReviewList = [];
 
-// Student Exist & Duplicate Management Elements
+// Duplicate Management Elements
 let badgeMasterlistDuplicates = null;
 let countMasterlistDuplicates = null;
 let btnMoveAllDuplicates = null;
-let saTabBtnExist = null;
-let saBadgeExistCount = null;
-let saStatExistCount = null;
-let saSearchExist = null;
-let saTbodyExist = null;
-let saBtnExportExist = null;
-let saBtnClearExist = null;
 
 // Elements
 let dropZone = null;
@@ -142,7 +134,6 @@ let saTabBtnRev = null;
 let saTabPane2 = null;
 let saTabPane3 = null;
 let saTabPaneRev = null;
-let saTabPaneExist = null;
 
 let btnExportAnnexExcel = null;
 let btnExportF2 = null;
@@ -937,18 +928,6 @@ function getFilteredForm3List(items = verifiedForm3List) {
     });
 }
 
-function getFilteredStudentExistList(items = studentExistList) {
-    const schFilter = getActiveScholarshipFilter();
-    const batchFilter = getActiveBatchFilter();
-    return (items || []).filter(item => {
-        if (!item) return false;
-        if (!isTermMatchForExist(item, selectedAcademicYear, selectedSemester)) return false;
-        const sch = resolveItemScholarship(item);
-        const b = resolveItemBatch(item);
-        return isScholarshipProgramMatch(sch, schFilter) && isBatchMatch(b, batchFilter);
-    });
-}
-
 function refreshFilteredAnnexViews() {
     updateAnnexKPIs();
     if (saSearchF2 && saSearchF2.value.trim()) {
@@ -961,7 +940,6 @@ function refreshFilteredAnnexViews() {
     } else {
         renderAnnexForm3Table(verifiedForm3List);
     }
-    renderStudentExistTable(saSearchExist ? saSearchExist.value : '');
 }
 
 function updateStep1TargetTermBadge(ay = selectedAcademicYear, sem = selectedSemester, sch = selectedScholarshipProgram) {
@@ -1014,70 +992,6 @@ function isAcademicYearMatch(itemAy, targetAy) {
     const yearMatchT = ta.match(/\d{4}-\d{4}/);
     const filterYear = yearMatchT ? yearMatchT[0] : ta;
     return ia.includes(filterYear);
-}
-
-// ── Student Exist & Duplicate Detection Helpers ──────────────────────────
-function isTermMatchForExist(item, ay, sem) {
-    if (!item) return false;
-    const is = String(item.semester || '').toLowerCase().trim();
-    const ts = String(sem || '').toLowerCase().trim();
-    if (ts && ts !== 'all') {
-        if (ts.includes('1st') && (is.includes('2nd') || is.includes('summer'))) return false;
-        if (ts.includes('2nd') && (is.includes('1st') || is.includes('summer'))) return false;
-        if (ts.includes('summer') && (is.includes('1st') || is.includes('2nd'))) return false;
-    }
-    if (ay && ay !== 'All') {
-        const ia = String(item.academicYear || item.academic_year || '').toLowerCase().trim();
-        const ta = String(ay || '').toLowerCase().trim();
-        if (ia && !ia.includes(ta) && !ta.includes(ia)) return false;
-    }
-    return true;
-}
-
-function saveStudentExistList(ay = selectedAcademicYear, sem = selectedSemester) {
-    try {
-        if (!ay || !sem) return;
-        const taggedList = (studentExistList || []).map(item => ({
-            ...item,
-            academicYear: item.academicYear || ay,
-            semester: item.semester || sem
-        }));
-        const termOnly = taggedList.filter(item => isTermMatchForExist(item, ay, sem));
-        studentExistList = termOnly;
-
-        if (ay !== 'All' && sem !== 'All') {
-            localStorage.setItem(`scholardoc_student_exist_${ay}_${sem}`, JSON.stringify(termOnly));
-        }
-        if (typeof AnnexSyncService !== 'undefined' && AnnexSyncService.saveStudentExistData) {
-            AnnexSyncService.saveStudentExistData(termOnly, ay, sem);
-        }
-    } catch (e) {
-        console.warn('Error saving student exist list:', e);
-    }
-}
-
-function loadStudentExistList(ay = selectedAcademicYear, sem = selectedSemester) {
-    try {
-        let list = null;
-        if (typeof AnnexSyncService !== 'undefined' && AnnexSyncService.getStudentExistData) {
-            list = AnnexSyncService.getStudentExistData(ay, sem);
-        }
-        if ((!list || list.length === 0) && ay && sem && ay !== 'All' && sem !== 'All') {
-            const raw = localStorage.getItem(`scholardoc_student_exist_${ay}_${sem}`);
-            if (raw) {
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed)) list = parsed;
-            }
-        }
-        if (Array.isArray(list)) {
-            studentExistList = list.filter(item => isTermMatchForExist(item, ay, sem));
-            return studentExistList;
-        }
-    } catch (e) {
-        console.warn('Error loading student exist list:', e);
-    }
-    studentExistList = [];
-    return studentExistList;
 }
 
 // ── Intelligent Duplicate & Name Matching Engine ────────────────────────
@@ -1516,8 +1430,6 @@ function areNamesMatching(cand, exist) {
 function detectAndMarkMasterlistDuplicates(records) {
     if (!records || records.length === 0) return records;
 
-    loadStudentExistList();
-    const studentExistPool = (studentExistList || []).map(e => getComparableName(e));
     const sgPool = (cachedStudentGranteesOnly.length > 0
         ? cachedStudentGranteesOnly
         : (cachedStudentGranteesList || []).filter(s => s.source !== 'annex_form_2')
@@ -1566,17 +1478,7 @@ function detectAndMarkMasterlistDuplicates(records) {
             }
         }
 
-        // 2. Check Student Exist table (for unsaved records)
-        if (!isSavedMasterRecord && studentExistPool.length > 0) {
-            const existMatch = studentExistPool.find(exist => areNamesMatching(cand, exist));
-            if (existMatch) {
-                r.isDuplicate = true;
-                r.duplicateReason = 'Already in Student Exist table';
-                return;
-            }
-        }
-
-        // 3. Check New Grantees Master List (for unsaved uploaded records matching existing masterlist records)
+        // 2. Check New Grantees Master List (for unsaved uploaded records matching existing masterlist records)
         if (!isSavedMasterRecord && masterPool.length > 0) {
             const mlMatch = masterPool.find(exist => exist.record !== r && (!r.id || !exist.id || exist.id !== r.id) && areNamesMatching(cand, exist));
             if (mlMatch) {
@@ -1601,36 +1503,22 @@ function detectAndMarkMasterlistDuplicates(records) {
     return records;
 }
 
-async function moveRecordToStudentExist(index) {
+async function moveMasterlistRecordToForm3(index) {
     const record = extractedRecords[index];
     if (!record) return;
 
-    const studentName = `${record.lastName || ''}, ${record.firstName || ''} ${record.middleName || ''}`.trim();
-
-    const existItem = {
-        id: record.id || `exist_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-        studentId: record.studentId || record.student_id || 'N/A',
-        firstName: record.firstName || '',
-        middleName: record.middleName || '',
-        lastName: record.lastName || '',
-        name: studentName,
-        course: record.course || 'BSIT',
-        batch: record.batch || '1.2',
+    const res = await autoMoveDuplicatesToForm3([record], {
         academicYear: record.academicYear || selectedAcademicYear,
         semester: record.semester || selectedSemester,
         scholarshipProgram: record.scholarshipProgram || selectedScholarshipProgram || 'CHED TES',
-        duplicateReason: record.duplicateReason || 'Duplicate grantee in master list',
-        movedAt: new Date().toISOString()
-    };
-
-    studentExistList.unshift(existItem);
-    saveStudentExistList();
+        batch: record.batch || '1.2',
+        sourceLabel: 'Masterlist Move to Form 3'
+    });
+    if (!res || res.error) return;
 
     extractedRecords.splice(index, 1);
     const mIdx = allMasterlistRecords.findIndex(x => x === record || (record.id && x.id && x.id === record.id));
-    if (mIdx !== -1) {
-        allMasterlistRecords.splice(mIdx, 1);
-    }
+    if (mIdx !== -1) allMasterlistRecords.splice(mIdx, 1);
 
     if (record.id && window.supabaseClient) {
         try {
@@ -1641,68 +1529,34 @@ async function moveRecordToStudentExist(index) {
     }
 
     detectAndMarkMasterlistDuplicates(extractedRecords);
-
-    // Ensure this student is removed from Form 3 if present
-    const prevF3Len = (verifiedForm3List || []).length;
-    verifiedForm3List = (verifiedForm3List || []).filter(f3 => !AnnexSyncService.isSameStudent(existItem, f3));
-    if (verifiedForm3List.length !== prevF3Len) {
-        AnnexSyncService.saveVerifiedData({
-            form2List: verifiedForm2List,
-            form3List: verifiedForm3List,
-            studentExistList: studentExistList,
-            needsReviewList: needsReviewList,
-            updatedBy: 'Super Admin',
-            syncToDb: false,
-            academicYear: selectedAcademicYear,
-            semester: selectedSemester
-        });
-        renderAnnexForm3Table(verifiedForm3List);
-    }
-
     if (badgeToggleGrantees) badgeToggleGrantees.textContent = extractedRecords.length;
-    renderTable();
     populateScholarshipAndBatchFilters();
     renderTable();
-    renderStudentExistTable();
     updateAnnexKPIs();
 
     if (window.showToast) {
-        window.showToast(`Moved ${studentName || 'grantee'} to Student Exist table`, 'check-circle');
+        const studentName = `${record.lastName || ''}, ${record.firstName || ''} ${record.middleName || ''}`.trim();
+        const reasonInfo = resolveDuplicateForm3Reason(record);
+        window.showToast(`Moved ${studentName || 'grantee'} to Annex 5 – Form 3 (${reasonInfo.status})`, 'check-circle');
     }
 }
 
-async function moveAllDuplicatesToStudentExist() {
+async function moveAllDuplicatesToForm3() {
     const dups = extractedRecords.filter(r => r.isDuplicate || r.hasScholarshipConflict);
     if (dups.length === 0) {
         if (window.showToast) window.showToast('No duplicate records detected to move.', 'info');
         return;
     }
 
-    const count = dups.length;
-    const idsToDelete = [];
-
-    dups.forEach(record => {
-        const studentName = `${record.lastName || ''}, ${record.firstName || ''} ${record.middleName || ''}`.trim();
-        const existItem = {
-            id: record.id || `exist_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-            studentId: record.studentId || record.student_id || 'N/A',
-            firstName: record.firstName || '',
-            middleName: record.middleName || '',
-            lastName: record.lastName || '',
-            name: studentName,
-            course: record.course || 'BSIT',
-            batch: record.batch || '1.2',
-            academicYear: record.academicYear || selectedAcademicYear,
-            semester: record.semester || selectedSemester,
-            scholarshipProgram: record.scholarshipProgram || selectedScholarshipProgram || 'CHED TES',
-            duplicateReason: record.duplicateReason || 'Duplicate grantee in master list',
-            movedAt: new Date().toISOString()
-        };
-        studentExistList.unshift(existItem);
-        if (record.id) idsToDelete.push(record.id);
+    const idsToDelete = dups.filter(r => r.id).map(r => r.id);
+    const res = await autoMoveDuplicatesToForm3(dups, {
+        academicYear: selectedAcademicYear,
+        semester: selectedSemester,
+        scholarshipProgram: selectedScholarshipProgram || 'CHED TES',
+        batch: dups[0]?.batch || '1.2',
+        sourceLabel: 'Bulk Duplicate Transfer'
     });
-
-    saveStudentExistList();
+    if (!res || res.error) return;
 
     extractedRecords = extractedRecords.filter(r => !r.isDuplicate && !r.hasScholarshipConflict);
     const dupObjSet = new Set(dups);
@@ -1712,38 +1566,482 @@ async function moveAllDuplicatesToStudentExist() {
         try {
             await window.supabaseClient.from(getTableName()).delete().in('id', idsToDelete);
         } catch (delErr) {
-            console.warn('Could not bulk delete moved grantees from database:', delErr);
+            console.warn('Could not bulk delete moved duplicate grantees from database:', delErr);
         }
     }
 
     detectAndMarkMasterlistDuplicates(extractedRecords);
-
-    // Ensure all moved duplicate students are removed from Form 3 if present
-    const prevAllF3Len = (verifiedForm3List || []).length;
-    verifiedForm3List = (verifiedForm3List || []).filter(f3 => {
-        return !dups.some(d => AnnexSyncService.isSameStudent(d, f3));
-    });
-    if (verifiedForm3List.length !== prevAllF3Len) {
-        AnnexSyncService.saveVerifiedData({
-            form2List: verifiedForm2List,
-            form3List: verifiedForm3List,
-            studentExistList: studentExistList,
-            needsReviewList: needsReviewList,
-            updatedBy: 'Super Admin',
-            syncToDb: false,
-            academicYear: selectedAcademicYear,
-            semester: selectedSemester
-        });
-        renderAnnexForm3Table(verifiedForm3List);
-    }
     populateScholarshipAndBatchFilters();
     renderTable();
-    renderStudentExistTable();
     updateAnnexKPIs();
 
+    const totalMoved = (res.movedCount || 0) + (res.updatedCount || 0);
     if (window.showToast) {
-        window.showToast(`Successfully moved ${count} duplicate record${count > 1 ? 's' : ''} to Student Exist table`, 'check-circle');
+        window.showToast(`Moved ${totalMoved} duplicate record${totalMoved === 1 ? '' : 's'} to Annex 5 – Form 3`, 'check-circle');
     }
+}
+
+function resolveDuplicateForm3Reason(record) {
+    const rawReason = String(record?.duplicateReason || record?.conflictReason || '').trim();
+    const lowerReason = rawReason.toLowerCase();
+    const explicitSch = String(record?.existingScholarship || '').trim();
+
+    // 1. Cross-scholarship conflict (e.g. already registered under TDP / STUFAP / another program)
+    if (record?.hasScholarshipConflict || lowerReason.includes('already registered under') || lowerReason.includes('another scholarship') || lowerReason.includes('conflict')) {
+        let program = explicitSch;
+        if (!program) {
+            const match = rawReason.match(/already registered under\s+([^()]+)/i);
+            if (match && match[1]) program = match[1].trim();
+        }
+        const statusBase = program ? `Existing Grantee (${program})` : 'Already Exists (Scholarship Conflict)';
+        const status = statusBase.length > 64 ? statusBase.slice(0, 64) : statusBase;
+        const remarks = rawReason || (program ? `Already registered under ${program} (Scholarship Conflict)` : 'Already registered under another scholarship program');
+        return { status, remarks };
+    }
+
+    // 2. Already exists in Student Grantees / Annex Form 2
+    if (lowerReason.includes('student grantees') || lowerReason.includes('annex form 2')) {
+        return {
+            status: 'Already Exists (Existing Grantee)',
+            remarks: rawReason
+        };
+    }
+
+    // 3. Already exists in New Grantees Master List
+    if (lowerReason.includes('already exists in master list') || lowerReason.includes('already exists in ')) {
+        return {
+            status: 'Already Exists (Master List)',
+            remarks: rawReason
+        };
+    }
+
+    // 4. Duplicate entry within the uploaded document
+    if (lowerReason.includes('uploaded document') || lowerReason.includes('uploaded file')) {
+        return {
+            status: 'Duplicate Entry (Uploaded File)',
+            remarks: rawReason
+        };
+    }
+
+    // 5. Duplicate entry within the master list
+    if (lowerReason.includes('duplicate entry in master list')) {
+        return {
+            status: 'Duplicate Entry (Master List)',
+            remarks: rawReason
+        };
+    }
+
+    // 6. Generic duplicate fallback
+    return {
+        status: 'Already Exists (Duplicate)',
+        remarks: rawReason || 'Duplicate student record detected'
+    };
+}
+
+async function autoMoveDuplicatesToForm3(duplicateRecords = [], {
+    academicYear = null,
+    semester = null,
+    scholarshipProgram = null,
+    batch = null,
+    sourceLabel = 'Duplicate Detection'
+} = {}) {
+    const validDups = (Array.isArray(duplicateRecords) ? duplicateRecords : []).filter(r => {
+        if (!r) return false;
+        const reasonLower = String(r.duplicateReason || '').toLowerCase();
+        if (reasonLower === 'empty grantee name') return false;
+        const hasName = Boolean(
+            stripPlaceholderToken(r.lastName || r.last_name) ||
+            stripPlaceholderToken(r.firstName || r.first_name) ||
+            stripPlaceholdersFromFullName(r.name || '')
+        );
+        return hasName;
+    });
+
+    if (validDups.length === 0) {
+        return { movedCount: 0, updatedCount: 0, items: [], error: null };
+    }
+
+    const defaultTerm = (typeof AcademicYearService !== 'undefined' && AcademicYearService.getDefaultTerm)
+        ? AcademicYearService.getDefaultTerm()
+        : { academicYear: '2026-2027', semester: '1st Semester' };
+
+    const resolveConcreteTerm = (rec) => {
+        const ayCandidate = academicYear || rec.academicYear || rec.academic_year || selectedAcademicYear;
+        const semCandidate = semester || rec.semester || selectedSemester;
+        const targetAy = (ayCandidate && ayCandidate !== 'All')
+            ? ayCandidate
+            : (defaultTerm?.academicYear || '2026-2027');
+        const targetSem = (semCandidate && semCandidate !== 'All')
+            ? semCandidate
+            : (defaultTerm?.semester || '1st Semester');
+        return { targetAy, targetSem };
+    };
+
+    // Ensure schoolStudents pool is loaded for rich profile auto-fill (Student ID, Sex, Birthdate, Course, Year)
+    if ((!schoolStudents || schoolStudents.length === 0) && window.supabaseClient && typeof fetchAllSchoolStudents === 'function') {
+        try {
+            const dbSchoolRows = await fetchAllSchoolStudents(window.supabaseClient);
+            if (Array.isArray(dbSchoolRows) && dbSchoolRows.length > 0) {
+                schoolStudents = dbSchoolRows.map(s => mapSchoolStudentRecord(s, new Map()));
+            }
+        } catch (_) { }
+    }
+
+    // Deduplicate incoming batch by student identity + concrete term so repeated rows in one upload produce 1 Form 3 entry
+    const uniqueBatch = [];
+    for (const rec of validDups) {
+        const { targetAy, targetSem } = resolveConcreteTerm(rec);
+        const alreadyQueued = uniqueBatch.some(entry =>
+            entry.targetAy === targetAy &&
+            entry.targetSem === targetSem &&
+            AnnexSyncService.isSameStudent(entry.rec, rec)
+        );
+        if (!alreadyQueued) {
+            uniqueBatch.push({ rec, targetAy, targetSem });
+        }
+    }
+
+    // Group by concrete academic term so DB lookups & control numbers stay strictly isolated per term
+    const termGroups = new Map();
+    uniqueBatch.forEach(entry => {
+        const key = `${entry.targetAy}|||${entry.targetSem}`;
+        if (!termGroups.has(key)) {
+            termGroups.set(key, { targetAy: entry.targetAy, targetSem: entry.targetSem, entries: [] });
+        }
+        termGroups.get(key).entries.push(entry.rec);
+    });
+
+    const isUuid = (val) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+    let movedCount = 0;
+    let updatedCount = 0;
+    const processedItems = [];
+    const metaCacheRecords = [];
+    const auditActions = [];
+    let dbError = null;
+
+    if (window.supabaseClient) {
+        AnnexSyncService.isSavingToDb = true;
+    }
+
+    try {
+        for (const group of termGroups.values()) {
+            const { targetAy, targetSem, entries } = group;
+
+            // Fetch authoritative existing annex_form_3 rows for this concrete term
+            let existingDbRows = [];
+            if (window.supabaseClient) {
+                const { data: f3DbData, error: f3FetchErr } = await window.supabaseClient
+                    .from('annex_form_3')
+                    .select('id, control_number, student_number, last_name, given_name, middle_initial, academic_year, semester')
+                    .eq('academic_year', targetAy)
+                    .eq('semester', targetSem);
+                if (!f3FetchErr && Array.isArray(f3DbData)) {
+                    existingDbRows = f3DbData;
+                }
+            }
+
+            let maxCtrlNum = 0;
+            existingDbRows.forEach(row => {
+                const num = parseInt(String(row.control_number || '').replace(/[^0-9]/g, ''), 10);
+                if (!Number.isNaN(num) && num > maxCtrlNum) maxCtrlNum = num;
+            });
+            const inMemTermF3 = (verifiedForm3List || []).filter(f3 => {
+                const f3Ay = f3.academic_year || f3.grantee?.academic_year || f3.matchedStudent?.academic_year;
+                const f3Sem = f3.semester || f3.grantee?.semester || f3.matchedStudent?.semester;
+                return (!f3Ay || isAcademicYearMatch(f3Ay, targetAy)) && (!f3Sem || isSemesterMatch(f3Sem, targetSem));
+            });
+            if (inMemTermF3.length > maxCtrlNum) maxCtrlNum = inMemTermF3.length;
+
+            const rowsToInsert = [];
+            const insertItemRefs = [];
+            const termPendingCommits = [];
+            const termProcessedItems = [];
+
+            for (const rec of entries) {
+                const enriched = enrichDuplicateStudentProfile(rec);
+                const { status: rawStatus, remarks: rawRemarks } = resolveDuplicateForm3Reason(rec);
+                const safeStatus = String(rawStatus || 'Already Exists (Duplicate)').slice(0, 64);
+                const safeRemarks = String(rawRemarks || 'Duplicate student record detected').trim();
+                const schProgram = scholarshipProgram || rec.scholarshipProgram || selectedScholarshipProgram || 'CHED TES';
+                const batchVal = batch || rec.batch || '1.2';
+                const saNo = enriched.saNumber || 'N/A';
+
+                const cleanStudentId = enriched.studentId || '';
+                const gender = (enriched.sex || 'M').toUpperCase().startsWith('F') ? 'F' : 'M';
+                const cleanBirthdate = enriched.birthdate || '';
+                const cleanCourse = enriched.course || '';
+                const cleanYear = enriched.yearLevel || '';
+                const fullName = enriched.fullName;
+
+                const candidateComparable = {
+                    grantee: {
+                        student_id: cleanStudentId || null,
+                        name: fullName,
+                        last_name: enriched.lastName || 'N/A',
+                        first_name: enriched.firstName || 'N/A',
+                        middle_name: enriched.middleInitial || ''
+                    },
+                    matchedStudent: {
+                        studentId: cleanStudentId || null,
+                        fullName: fullName,
+                        lastName: enriched.lastName || 'N/A',
+                        firstName: enriched.firstName || 'N/A',
+                        mi: enriched.middleInitial || ''
+                    }
+                };
+
+                // Match against existing DB annex_form_3 rows for this term
+                const matchedDbRow = existingDbRows.find(row => {
+                    const rowItem = {
+                        grantee: {
+                            id: row.id,
+                            student_id: row.student_number,
+                            name: `${row.last_name || ''}, ${row.given_name || ''} ${row.middle_initial || ''}`.trim(),
+                            last_name: row.last_name,
+                            first_name: row.given_name,
+                            middle_name: row.middle_initial
+                        },
+                        matchedStudent: {
+                            studentId: row.student_number,
+                            fullName: `${row.last_name || ''}, ${row.given_name || ''} ${row.middle_initial || ''}`.trim(),
+                            lastName: row.last_name,
+                            firstName: row.given_name,
+                            mi: row.middle_initial
+                        }
+                    };
+                    return AnnexSyncService.isSameStudent(rowItem, candidateComparable);
+                }) || null;
+
+                const existingMemIdx = (verifiedForm3List || []).findIndex(f3 => {
+                    const f3Ay = f3.academic_year || f3.grantee?.academic_year || f3.matchedStudent?.academic_year;
+                    const f3Sem = f3.semester || f3.grantee?.semester || f3.matchedStudent?.semester;
+                    if (f3Ay && !isAcademicYearMatch(f3Ay, targetAy)) return false;
+                    if (f3Sem && !isSemesterMatch(f3Sem, targetSem)) return false;
+                    return AnnexSyncService.isSameStudent(candidateComparable, f3);
+                });
+
+                const existingDbId = matchedDbRow?.id || (existingMemIdx !== -1 ? verifiedForm3List[existingMemIdx]?.grantee?.id : null);
+
+                const form3Item = {
+                    classification: 'INACTIVE_FORM3',
+                    isEnrolled: false,
+                    isDuplicate: false,
+                    allowCoexistWithForm2: true,
+                    specialStatusReason: safeStatus,
+                    remarks: safeRemarks,
+                    academic_year: targetAy,
+                    academicYear: targetAy,
+                    semester: targetSem,
+                    scholarshipProgram: schProgram,
+                    batch: batchVal,
+                    grantee: {
+                        id: isUuid(existingDbId) ? existingDbId : `form3_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                        student_id: cleanStudentId || null,
+                        name: fullName,
+                        last_name: enriched.lastName || 'N/A',
+                        first_name: enriched.firstName || 'N/A',
+                        middle_name: enriched.middleInitial || '',
+                        course: cleanCourse,
+                        year: cleanYear,
+                        batch: batchVal,
+                        scholarshipProgram: schProgram,
+                        saNumber: saNo,
+                        sa_number: saNo,
+                        gender: gender,
+                        birthdate: cleanBirthdate,
+                        academic_year: targetAy,
+                        semester: targetSem,
+                        isDuplicate: false
+                    },
+                    matchedStudent: {
+                        studentId: cleanStudentId || null,
+                        fullName: fullName,
+                        lastName: enriched.lastName || 'N/A',
+                        firstName: enriched.firstName || 'N/A',
+                        mi: enriched.middleInitial || '',
+                        gender: gender,
+                        birthdate: cleanBirthdate,
+                        course: cleanCourse,
+                        program_name: cleanCourse,
+                        year: cleanYear,
+                        year_level: cleanYear,
+                        batch: batchVal,
+                        scholarship: schProgram,
+                        saNumber: saNo,
+                        sa_number: saNo,
+                        status: safeStatus,
+                        academic_year: targetAy,
+                        semester: targetSem,
+                        isDuplicate: false
+                    }
+                };
+
+                const dbRow = {
+                    student_number: cleanStudentId || null,
+                    tes_application_number: 'N/A',
+                    last_name: enriched.lastName || 'N/A',
+                    given_name: enriched.firstName || 'N/A',
+                    middle_initial: enriched.middleInitial || '',
+                    sex_at_birth: gender,
+                    birthdate: cleanBirthdate,
+                    degree_program: cleanCourse,
+                    year_level: cleanYear,
+                    status: safeStatus,
+                    remarks: safeRemarks,
+                    academic_year: targetAy,
+                    semester: targetSem,
+                    hei_name: 'USTP Oroquieta',
+                    hei_campus: 'Oroquieta Campus',
+                    updated_at: new Date().toISOString()
+                };
+
+                const metaRec = {
+                    id: form3Item.grantee.id,
+                    studentId: cleanStudentId,
+                    lastName: enriched.lastName,
+                    firstName: enriched.firstName,
+                    middleName: enriched.middleName,
+                    name: fullName,
+                    batch: batchVal,
+                    scholarshipProgram: schProgram,
+                    academicYear: targetAy,
+                    semester: targetSem
+                };
+
+                if (window.supabaseClient && isUuid(existingDbId)) {
+                    const { error: updErr } = await window.supabaseClient
+                        .from('annex_form_3')
+                        .update(dbRow)
+                        .eq('id', existingDbId);
+                    if (updErr) throw updErr;
+                    updatedCount++;
+                } else {
+                    maxCtrlNum++;
+                    const nextCtrl = String(maxCtrlNum).padStart(5, '0');
+                    rowsToInsert.push({ ...dbRow, control_number: nextCtrl });
+                    insertItemRefs.push({ form3Item, metaRec });
+                    movedCount++;
+                }
+
+                termPendingCommits.push({ candidateComparable, form3Item, metaRec });
+                termProcessedItems.push(form3Item);
+                auditActions.push({
+                    userName: 'Super Admin',
+                    role: 'Super Admin',
+                    action: `${sourceLabel}: Auto-moved duplicate ${fullName} to Annex 5 – Form 3 (${safeStatus}: ${safeRemarks})`,
+                    studentId: cleanStudentId || 'N/A'
+                });
+            }
+
+            // Batch insert new Form 3 rows into Supabase before mutating in-memory/local state
+            if (window.supabaseClient && rowsToInsert.length > 0) {
+                const chunkSize = 100;
+                let refOffset = 0;
+                for (let i = 0; i < rowsToInsert.length; i += chunkSize) {
+                    const chunk = rowsToInsert.slice(i, i + chunkSize);
+                    const { data: insertedRows, error: insErr } = await window.supabaseClient
+                        .from('annex_form_3')
+                        .insert(chunk)
+                        .select('id');
+                    if (insErr) throw insErr;
+                    if (Array.isArray(insertedRows)) {
+                        insertedRows.forEach((row, idx) => {
+                            const ref = insertItemRefs[refOffset + idx];
+                            if (ref && row?.id) {
+                                ref.form3Item.grantee.id = row.id;
+                                ref.metaRec.id = row.id;
+                            }
+                        });
+                    }
+                    refOffset += chunk.length;
+                }
+            }
+
+            // Commit in-memory verifiedForm3List now that DB persistence succeeded
+            const matchesActiveView =
+                (!selectedAcademicYear || selectedAcademicYear === 'All' || isAcademicYearMatch(targetAy, selectedAcademicYear)) &&
+                (!selectedSemester || selectedSemester === 'All' || isSemesterMatch(targetSem, selectedSemester));
+
+            for (const { candidateComparable, form3Item, metaRec } of termPendingCommits) {
+                if (matchesActiveView) {
+                    const memIdx = (verifiedForm3List || []).findIndex(f3 => {
+                        const f3Ay = f3.academic_year || f3.grantee?.academic_year || f3.matchedStudent?.academic_year;
+                        const f3Sem = f3.semester || f3.grantee?.semester || f3.matchedStudent?.semester;
+                        if (f3Ay && !isAcademicYearMatch(f3Ay, targetAy)) return false;
+                        if (f3Sem && !isSemesterMatch(f3Sem, targetSem)) return false;
+                        return AnnexSyncService.isSameStudent(candidateComparable, f3);
+                    });
+                    if (memIdx !== -1) {
+                        verifiedForm3List[memIdx] = form3Item;
+                    } else {
+                        verifiedForm3List.push(form3Item);
+                    }
+                }
+                processedItems.push(form3Item);
+                metaCacheRecords.push(metaRec);
+            }
+
+            // Sync local verified data cache strictly for this concrete term
+            const isViewingThisExactTerm =
+                selectedAcademicYear && selectedAcademicYear !== 'All' && isAcademicYearMatch(targetAy, selectedAcademicYear) &&
+                selectedSemester && selectedSemester !== 'All' && isSemesterMatch(targetSem, selectedSemester);
+
+            const currentTermVerified = AnnexSyncService.getVerifiedData(targetAy, targetSem) || {};
+            const termF2 = isViewingThisExactTerm ? verifiedForm2List : (currentTermVerified.form2List || []);
+            const baseTermF3 = isViewingThisExactTerm ? verifiedForm3List : [...(currentTermVerified.form3List || []), ...termProcessedItems];
+
+            const synced = AnnexSyncService.saveVerifiedData({
+                form2List: termF2,
+                form3List: baseTermF3,
+                needsReviewList: isViewingThisExactTerm ? needsReviewList : (currentTermVerified.needsReviewList || []),
+                updatedBy: 'Super Admin',
+                syncToDb: false,
+                academicYear: targetAy,
+                semester: targetSem
+            });
+            if (synced && isViewingThisExactTerm) {
+                verifiedForm2List = synced.form2List;
+                verifiedForm3List = synced.form3List;
+                needsReviewList = synced.needsReviewList;
+            }
+        }
+    } catch (err) {
+        dbError = err;
+        console.error('Error auto-moving duplicate students to Annex 5 – Form 3:', err);
+        if (window.showToast) {
+            window.showToast(`Failed to auto-move duplicates to Annex 5 – Form 3: ${err.message || 'Database error'}`, 'error');
+        }
+    } finally {
+        if (window.supabaseClient) {
+            setTimeout(() => {
+                AnnexSyncService.isSavingToDb = false;
+            }, 1200);
+        }
+    }
+
+    if (dbError) {
+        return { movedCount: 0, updatedCount: 0, items: [], error: dbError };
+    }
+
+    if (metaCacheRecords.length > 0) {
+        cacheGranteeBatches(metaCacheRecords);
+        cacheGranteeScholarships(metaCacheRecords);
+    }
+
+    if (window.supabaseClient && auditActions.length > 0) {
+        try {
+            window.supabaseClient.from('audit_logs').insert(auditActions.slice(0, 50)).then(() => { }).catch(e => console.warn(e));
+        } catch (_) { }
+    }
+
+    if (saSearchF3 && saSearchF3.value.trim()) {
+        saSearchF3.dispatchEvent(new Event('input'));
+    } else {
+        renderAnnexForm3Table(verifiedForm3List);
+    }
+    updateAnnexKPIs();
+
+    return { movedCount, updatedCount, items: processedItems, error: null };
 }
 
 async function deleteMasterlistRecord(index) {
@@ -1780,254 +2078,134 @@ async function deleteMasterlistRecord(index) {
     }
 }
 
-function renderStudentExistTable(filterText = '') {
-    if (!saTbodyExist) saTbodyExist = document.getElementById('sa-tbody-exist');
-    if (!saBadgeExistCount) saBadgeExistCount = document.getElementById('sa-badge-exist-count');
-    if (!saStatExistCount) saStatExistCount = document.getElementById('sa-stat-exist-count');
-
-    // Filter strictly to current selected term, scholarship program, and batch
-    const termList = getFilteredStudentExistList(studentExistList);
-    const totalCount = termList.length;
-    if (saBadgeExistCount) saBadgeExistCount.textContent = totalCount;
-    if (saStatExistCount) saStatExistCount.textContent = `${totalCount} Duplicate Grantee${totalCount === 1 ? '' : 's'}`;
-
-    if (!saTbodyExist) return;
-
-    let displayList = termList;
-    if (filterText && filterText.trim()) {
-        const q = filterText.toLowerCase().trim();
-        displayList = termList.filter(item => {
-            const name = (item.name || `${item.lastName || ''} ${item.firstName || ''}`).toLowerCase();
-            const sId = String(item.studentId || '').toLowerCase();
-            const reason = String(item.duplicateReason || '').toLowerCase();
-            const course = String(item.course || '').toLowerCase();
-            return name.includes(q) || sId.includes(q) || reason.includes(q) || course.includes(q);
-        });
+function normalizeBirthdateForForm3(rawDate) {
+    const s = String(rawDate || '').trim();
+    if (!s) return '';
+    const upper = s.toUpperCase();
+    if (upper === 'N/A' || upper === 'NA' || upper === '--' || upper === '-' || upper === 'NULL' || upper === 'UNDEFINED') {
+        return '';
     }
-
-    if (displayList.length === 0) {
-        saTbodyExist.innerHTML = `
-            <tr>
-                <td colspan="7" style="text-align: center; padding: 40px 20px; color: var(--text-secondary);">
-                    <div style="display: flex; flex-direction: column; align-items: center; gap: 10px;">
-                        <i class="icon-user-check" style="font-size: 34px; color: #cbd5e1;"></i>
-                        <span style="font-size: 13px; font-weight: 700; color: var(--text-primary);">
-                            ${filterText ? `No duplicate records matching "${filterText}"` : 'No duplicate records in Student Exist'}
-                        </span>
-                        <span style="font-size: 12px; color: var(--text-secondary); max-width: 320px; line-height: 1.4;">
-                            ${filterText ? 'Try a different keyword or clear the search.' : 'Use the "Move" action in the New Grantees Master List above to place duplicate students here.'}
-                        </span>
-                    </div>
-                </td>
-            </tr>`;
-        return;
+    const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoMatch) {
+        return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
     }
-
-    saTbodyExist.innerHTML = '';
-    displayList.forEach((item, index) => {
-        const tr = document.createElement('tr');
-        tr.style.background = 'rgba(254, 226, 226, 0.2)';
-        tr.style.borderLeft = '3px solid #ef4444';
-
-        const fullName = item.name || `${item.lastName || ''}, ${item.firstName || ''} ${item.middleName || ''}`.trim();
-        const batchClean = String(item.batch || '1.2').replace(/^batch\s*/i, '').trim();
-        const itemId = item.id || `idx_${index}`;
-
-        tr.innerHTML = `
-            <td style="padding: 10px 12px; font-size: 12px; font-weight: 700; color: #64748b;">${index + 1}</td>
-            <td style="padding: 10px 12px; font-size: 12px; font-weight: 600; color: var(--text-primary);">${item.studentId || 'N/A'}</td>
-            <td style="padding: 10px 12px;">
-                <div style="display: flex; flex-direction: column;">
-                    <span style="font-weight: 700; font-size: 13px; color: var(--text-primary);">${fullName}</span>
-                    <span style="font-size: 11px; color: var(--text-secondary);">${item.scholarshipProgram || 'CHED TES'}</span>
-                </div>
-            </td>
-            <td style="padding: 10px 12px; font-size: 12px; color: var(--text-secondary);">${item.course || 'BSIT'}</td>
-            <td style="padding: 10px 12px; white-space: nowrap;">
-                <span class="badge-batch-pill" title="Assigned Batch">
-                    <i class="icon-layers" style="font-size: 11px;"></i> ${batchClean}
-                </span>
-            </td>
-            <td style="padding: 10px 12px;">
-                <span style="background: rgba(239, 68, 68, 0.15); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.35); padding: 3px 8px; border-radius: 8px; font-weight: 700; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;">
-                    <i class="icon-alert-circle" style="font-size: 12px;"></i>
-                    ${item.duplicateReason || 'Duplicate Record'}
-                </span>
-            </td>
-            <td style="padding: 10px 12px; text-align: center; white-space: nowrap;">
-                <div style="display: inline-flex; align-items: center; gap: 5px; justify-content: center;">
-                    <button class="btn-restore-exist" data-id="${itemId}" title="Restore student to New Grantees Master List"
-                        style="padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(30,136,229,0.3); background: rgba(30,136,229,0.08); color: #1E88E5; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;">
-                        <i class="icon-rotate-ccw" style="font-size: 11px;"></i> Restore
-                    </button>
-                    <button class="btn-delete-exist" data-id="${itemId}" title="Permanently delete duplicate record from Student Exist"
-                        style="padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); color: #dc2626; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;">
-                        <i class="icon-trash-2" style="font-size: 11px;"></i> Delete
-                    </button>
-                </div>
-            </td>
-        `;
-        saTbodyExist.appendChild(tr);
-    });
-
-    saTbodyExist.querySelectorAll('.btn-restore-exist').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const targetId = e.currentTarget.getAttribute('data-id');
-            const targetItem = displayList.find((it, idx) => (it.id && it.id === targetId) || `idx_${idx}` === targetId);
-            if (targetItem) restoreFromStudentExist(targetItem);
-        });
-    });
-
-    saTbodyExist.querySelectorAll('.btn-delete-exist').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const targetId = e.currentTarget.getAttribute('data-id');
-            const targetItem = displayList.find((it, idx) => (it.id && it.id === targetId) || `idx_${idx}` === targetId);
-            if (targetItem) deleteFromStudentExist(targetItem);
-        });
-    });
+    const slashYmd = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+    if (slashYmd) {
+        return `${slashYmd[1]}-${slashYmd[2].padStart(2, '0')}-${slashYmd[3].padStart(2, '0')}`;
+    }
+    const slashMdy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (slashMdy) {
+        return `${slashMdy[3]}-${slashMdy[1].padStart(2, '0')}-${slashMdy[2].padStart(2, '0')}`;
+    }
+    const parsed = new Date(s);
+    if (!Number.isNaN(parsed.getTime())) {
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        const d = String(parsed.getDate()).padStart(2, '0');
+        if (y >= 1900 && y <= 2100) return `${y}-${m}-${d}`;
+    }
+    return '';
 }
 
-function restoreFromStudentExist(target) {
-    let item = null;
-    let index = -1;
-    if (typeof target === 'number') {
-        index = target;
-        item = studentExistList[index];
-    } else if (target && typeof target === 'object') {
-        item = target;
-        index = studentExistList.findIndex(x => (target.id && x.id === target.id) || x === target || (x.studentId && x.studentId === target.studentId && x.name === target.name));
-    }
-    if (!item || index === -1) return;
-
-    studentExistList.splice(index, 1);
-    saveStudentExistList();
-
-    const restored = {
-        id: item.id && !item.id.startsWith('exist_') ? item.id : null,
-        studentId: item.studentId !== 'N/A' ? item.studentId : '',
-        firstName: item.firstName || '',
-        middleName: item.middleName || '',
-        lastName: item.lastName || '',
-        course: item.course || 'BSIT',
-        batch: item.batch || '1.2',
-        academicYear: item.academicYear || selectedAcademicYear,
-        semester: item.semester || selectedSemester,
-        scholarshipProgram: item.scholarshipProgram || selectedScholarshipProgram || 'CHED TES',
-        isDuplicate: false
+function enrichDuplicateStudentProfile(item) {
+    const cleanVal = (v) => {
+        const s = String(v ?? '').trim();
+        const up = s.toUpperCase();
+        return (!s || up === 'N/A' || up === 'NA' || up === '--' || up === '-' || up === 'NULL' || up === 'UNDEFINED') ? '' : s;
     };
 
-    extractedRecords.push(restored);
-    allMasterlistRecords.push(restored);
-
-    if (window.supabaseClient) {
-        window.supabaseClient.from(getTableName()).insert([{
-            student_id: restored.studentId,
-            first_name: restored.firstName,
-            middle_name: restored.middleName,
-            last_name: restored.lastName,
-            name: `${restored.lastName}, ${restored.firstName} ${restored.middleName}`.trim(),
-            course: restored.course,
-            batch: restored.batch,
-            academic_year: restored.academicYear,
-            semester: restored.semester
-        }]).select('id').then(res => {
-            if (res.data && res.data[0]) restored.id = res.data[0].id;
-        }).catch(err => console.warn('Could not re-insert restored grantee to database:', err));
+    const rawId = cleanVal(item.studentId || item.student_id || item.studentNo || item.student_no);
+    let lastName = stripPlaceholderToken(item.lastName || item.last_name);
+    let firstName = stripPlaceholderToken(item.firstName || item.first_name);
+    let middleName = stripPlaceholderToken(item.middleName || item.middle_name);
+    if ((!lastName || !firstName) && item.name) {
+        const parsed = splitFullName(stripPlaceholdersFromFullName(item.name));
+        if (!lastName) lastName = stripPlaceholderToken(parsed.lastName);
+        if (!firstName) firstName = stripPlaceholderToken(parsed.firstName);
+        if (!middleName) middleName = stripPlaceholderToken(parsed.middleName);
     }
 
-    detectAndMarkMasterlistDuplicates(extractedRecords);
-    populateScholarshipAndBatchFilters();
-    renderTable();
-    renderStudentExistTable();
-    updateAnnexKPIs();
-    saveMasterlistMetaToSupabase(allMasterlistRecords).catch(() => { });
+    const cand = getComparableName({
+        studentId: rawId,
+        lastName,
+        firstName,
+        middleName,
+        name: item.name || `${lastName}, ${firstName} ${middleName}`.trim()
+    });
 
-    if (window.showToast) {
-        window.showToast(`Restored ${item.name || 'grantee'} to New Grantees Master List`, 'check-circle');
-    }
-}
+    // Try matching against loaded School Students, Form 2, and Student Grantees pools for richer details
+    const matchedSchool = (schoolStudents || []).find(s => {
+        const sNo = cleanVal(s.studentId || s.studentNo || s.student_no);
+        if (rawId && sNo && rawId.replace(/[^a-z0-9]/gi, '').toLowerCase() === sNo.replace(/[^a-z0-9]/gi, '').toLowerCase()) {
+            return true;
+        }
+        return areNamesMatching(cand, getComparableName(s));
+    }) || null;
 
-function deleteFromStudentExist(target) {
-    let item = null;
-    let index = -1;
-    if (typeof target === 'number') {
-        index = target;
-        item = studentExistList[index];
-    } else if (target && typeof target === 'object') {
-        item = target;
-        index = studentExistList.findIndex(x => (target.id && x.id === target.id) || x === target || (x.studentId && x.studentId === target.studentId && x.name === target.name));
-    }
-    if (!item || index === -1) return;
+    const matchedF2 = (verifiedForm2List || []).find(f2 => AnnexSyncService.isSameStudent(item, f2)) || null;
+    const matchedCachedF2 = (cachedAnnexForm2List || []).find(f2 => areNamesMatching(cand, getComparableName(f2))) || null;
+    const matchedSg = (cachedStudentGranteesOnly || []).find(sg => areNamesMatching(cand, getComparableName(sg))) || null;
 
-    if (!confirm(`Permanently remove "${item.name || 'this student'}" from Student Exist?`)) {
-        return;
-    }
+    const studentId =
+        rawId ||
+        cleanVal(matchedSchool?.studentId || matchedSchool?.studentNo) ||
+        cleanVal(matchedF2?.matchedStudent?.studentId || matchedF2?.grantee?.student_id) ||
+        cleanVal(matchedCachedF2?.studentId) ||
+        cleanVal(matchedSg?.studentId) ||
+        '';
 
-    studentExistList.splice(index, 1);
-    saveStudentExistList();
-    renderStudentExistTable();
-    updateAnnexKPIs();
+    const saNumber = AnnexSyncService.extractAuthenticSaNumber(
+        matchedSchool,
+        matchedF2?.matchedStudent,
+        matchedF2?.grantee,
+        matchedSg,
+        item
+    );
 
-    if (window.showToast) {
-        window.showToast(`Removed from Student Exist`, 'trash');
-    }
-}
+    const rawSex = cleanVal(
+        item.gender || item.sex ||
+        matchedSchool?.gender ||
+        matchedF2?.matchedStudent?.gender
+    );
+    const sex = rawSex.toUpperCase().startsWith('F') ? 'F' : 'M';
 
-function clearStudentExistList() {
-    const termList = (studentExistList || []).filter(item => isTermMatchForExist(item, selectedAcademicYear, selectedSemester));
-    if (termList.length === 0) {
-        if (window.showToast) window.showToast('Student Exist table is already empty for this semester.', 'info');
-        return;
-    }
-    if (!confirm(`Are you sure you want to clear all ${termList.length} duplicate record(s) from Student Exist for ${selectedSemester} (${selectedAcademicYear})?`)) {
-        return;
-    }
-    studentExistList = (studentExistList || []).filter(item => !isTermMatchForExist(item, selectedAcademicYear, selectedSemester));
-    saveStudentExistList();
-    renderStudentExistTable();
-    updateAnnexKPIs();
-    if (window.showToast) {
-        window.showToast('Cleared Student Exist records for this semester', 'check-circle');
-    }
-}
+    const rawBirthdate = cleanVal(
+        item.birthdate || item.birthday || item.dateOfBirth ||
+        matchedSchool?.birthdate || matchedSchool?.dateOfBirth ||
+        matchedF2?.matchedStudent?.birthdate
+    );
+    const birthdateInput = normalizeBirthdateForForm3(rawBirthdate);
 
-function exportStudentExistToExcel() {
-    const termList = (studentExistList || []).filter(item => isTermMatchForExist(item, selectedAcademicYear, selectedSemester));
-    if (!termList || termList.length === 0) {
-        if (window.showToast) window.showToast('No Student Exist records to export for this semester.', 'info');
-        return;
-    }
+    const course = cleanVal(
+        matchedSchool?.programName || matchedSchool?.course ||
+        matchedF2?.matchedStudent?.course || matchedF2?.grantee?.course ||
+        item.course || item.program
+    );
 
-    if (typeof XLSX === 'undefined') {
-        if (window.showToast) window.showToast('Excel library (SheetJS) is not loaded.', 'error');
-        return;
-    }
+    const rawYear = cleanVal(
+        item.year || item.yearLevel || item.year_level ||
+        matchedSchool?.yearLevel || matchedSchool?.year ||
+        matchedF2?.matchedStudent?.year || matchedF2?.grantee?.year
+    );
+    const yearMatch = rawYear.match(/[1-5]/);
+    const yearLevel = yearMatch ? yearMatch[0] : '';
 
-    const rows = termList.map((item, idx) => ({
-        'No.': idx + 1,
-        'Student ID': item.studentId || 'N/A',
-        'Last Name': item.lastName || '',
-        'First Name': item.firstName || '',
-        'Middle Name': item.middleName || '',
-        'Full Name': item.name || '',
-        'Degree Program': item.course || '',
-        'Batch': item.batch || '',
-        'Scholarship Program': item.scholarshipProgram || 'CHED TES',
-        'Academic Year': item.academicYear || selectedAcademicYear,
-        'Semester': item.semester || selectedSemester,
-        'Duplicate / Exist Reason': item.duplicateReason || '',
-        'Date Moved': item.movedAt ? new Date(item.movedAt).toLocaleDateString() : ''
-    }));
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Student Exist');
-    const termClean = `${selectedAcademicYear || '2026-2027'}_${(selectedSemester || '1st_Sem').replace(/\s+/g, '_')}`;
-    XLSX.writeFile(wb, `Student_Exist_Duplicates_${termClean}.xlsx`);
-
-    if (window.showToast) {
-        window.showToast(`Exported ${termList.length} Student Exist records to Excel`, 'check-circle');
-    }
+    return {
+        studentId,
+        lastName,
+        firstName,
+        middleName,
+        middleInitial: middleName ? middleName.charAt(0).toUpperCase() : '',
+        fullName: (lastName && firstName)
+            ? `${lastName}, ${firstName}${middleName ? ' ' + middleName : ''}`.trim()
+            : (item.name || `${firstName} ${lastName}`.trim() || 'Student Grantee'),
+        saNumber,
+        sex,
+        birthdate: birthdateInput,
+        course,
+        yearLevel,
+        matchedF2
+    };
 }
 
 function applyTermFilterToMasterlist(ay = selectedAcademicYear, sem = selectedSemester, { restoreSavedFilters = true } = {}) {
@@ -2586,9 +2764,6 @@ async function checkAndFlagDuplicates(records, selectedBatch, selectedScholarshi
     });
     const masterPool = combinedMaster.map(m => getComparableName(m));
 
-    loadStudentExistList();
-    const studentExistPool = (studentExistList || []).map(e => getComparableName(e));
-
     const seenInFile = [];
     let skippedCount = 0;
     let importedCount = 0;
@@ -2654,15 +2829,6 @@ async function checkAndFlagDuplicates(records, selectedBatch, selectedScholarshi
             }
         }
 
-        // 4. Check Student Exist table
-        if (!isDuplicate) {
-            const existMatch = studentExistPool.find(exist => areNamesMatching(cand, exist));
-            if (existMatch) {
-                isDuplicate = true;
-                duplicateReason = 'Already in Student Exist table';
-            }
-        }
-
         if (hasScholarshipConflict) {
             conflictCount++;
         } else if (isDuplicate) {
@@ -2706,7 +2872,7 @@ async function checkAndFlagDuplicates(records, selectedBatch, selectedScholarshi
             importConflictAlert.classList.remove('hidden');
             const conflictPrograms = [...new Set(extractedRecords.filter(r => r.hasScholarshipConflict).map(r => r.existingScholarship))];
             if (importConflictAlertText) {
-                importConflictAlertText.textContent = `Warning: ${conflictCount} student${conflictCount > 1 ? 's are' : ' is'} already registered under another scholarship program (${conflictPrograms.join(', ')}). Conflicting records will be excluded from import.`;
+                importConflictAlertText.textContent = `Notice: ${conflictCount} student${conflictCount > 1 ? 's are' : ' is'} already registered under another scholarship program (${conflictPrograms.join(', ')}) and will be automatically moved to Annex 5 – Form 3.`;
             }
         } else {
             importConflictAlert.classList.add('hidden');
@@ -2792,6 +2958,33 @@ async function executeAutoImportPipeline(file, explicitBatch, explicitTerm, expl
         if (ocrProgressBar) ocrProgressBar.style.width = '65%';
 
         const { skippedCount, importedCount, conflictCount } = await checkAndFlagDuplicates(rawRecords, selectedBatch, selectedScholarship);
+
+        // Step 2b: Automatically move all detected duplicate & conflicting student records directly to Annex 5 – Form 3
+        const detectedDuplicates = (extractedRecords || []).filter(r =>
+            (r.isDuplicate || r.hasScholarshipConflict) &&
+            String(r.duplicateReason || '').toLowerCase() !== 'empty grantee name'
+        );
+        let autoMovedToForm3Count = 0;
+        let autoMoveToForm3Failed = false;
+        if (detectedDuplicates.length > 0) {
+            if (ocrStatusText) ocrStatusText.textContent = `Moving ${detectedDuplicates.length} detected duplicate student${detectedDuplicates.length === 1 ? '' : 's'} to Annex 5 – Form 3...`;
+            if (ocrProgressBar) ocrProgressBar.style.width = '75%';
+            const autoMoveRes = await autoMoveDuplicatesToForm3(detectedDuplicates, {
+                academicYear: selectedTerm.academicYear,
+                semester: selectedTerm.semester,
+                scholarshipProgram: selectedScholarship,
+                batch: selectedBatch,
+                sourceLabel: 'Masterlist Import'
+            });
+            if (autoMoveRes && !autoMoveRes.error) {
+                autoMovedToForm3Count = (autoMoveRes.movedCount || 0) + (autoMoveRes.updatedCount || 0);
+                // Remove auto-moved duplicates from Step 2 extractedRecords so they reside directly in Annex 5 – Form 3
+                const movedSet = new Set(detectedDuplicates);
+                extractedRecords = extractedRecords.filter(r => !movedSet.has(r));
+            } else {
+                autoMoveToForm3Failed = true;
+            }
+        }
 
         // Step 3: Automatically Save unique, non-conflicting records to database
         const validToInsert = extractedRecords.filter(r => !r.isDuplicate && !r.hasScholarshipConflict);
@@ -3054,15 +3247,19 @@ async function executeAutoImportPipeline(file, explicitBatch, explicitTerm, expl
             renderAnnexForm2Table(verifiedForm2List);
         }
 
-        let conflictMsg = conflictCount > 0 ? ` (${conflictCount} conflict${conflictCount > 1 ? 's' : ''} excluded)` : '';
-        let dupMsg = skippedCount > 0 ? ` (${skippedCount} duplicate${skippedCount > 1 ? 's' : ''} skipped)` : '';
+        const totalDuplicatesDetected = skippedCount + conflictCount;
+        let form3AutoMsg = autoMovedToForm3Count > 0
+            ? ` (${autoMovedToForm3Count} duplicate${autoMovedToForm3Count > 1 ? 's' : ''} automatically moved to Annex 5 – Form 3)`
+            : (conflictCount > 0 || skippedCount > 0
+                ? ` (${totalDuplicatesDetected} duplicate${totalDuplicatesDetected > 1 ? 's' : ''} flagged)`
+                : '');
 
         if (validToInsert.length > 0) {
-            if (ocrStatusText) ocrStatusText.textContent = `Complete: Auto-saved ${validToInsert.length} grantees (${selectedScholarship} • ${selectedBatch}) to database!`;
+            if (ocrStatusText) ocrStatusText.textContent = `Complete: Auto-saved ${validToInsert.length} grantees (${selectedScholarship} • ${selectedBatch})${form3AutoMsg}!`;
             if (ocrProgressBar) ocrProgressBar.style.width = '100%';
 
             if (window.showToast) {
-                window.showToast(`Auto-saved ${validToInsert.length} grantees (${selectedScholarship} • ${selectedTerm.academicYear} • ${selectedTerm.semester} • ${selectedBatch})!${conflictMsg}${dupMsg}`, 'check-circle');
+                window.showToast(`Auto-saved ${validToInsert.length} grantees (${selectedScholarship} • ${selectedTerm.academicYear} • ${selectedTerm.semester} • ${selectedBatch})!${form3AutoMsg}`, 'check-circle');
             }
 
             // Notify Registrar of newly imported grantees ready for review
@@ -3070,7 +3267,7 @@ async function executeAutoImportPipeline(file, explicitBatch, explicitTerm, expl
                 await window.supabaseClient.from('notifications').insert([{
                     studentId: 'admin',
                     title: `Record Update: New Grantees Uploaded (${selectedScholarship})`,
-                    message: `Super Admin uploaded and saved ${validToInsert.length} new scholarship grantees (${selectedScholarship} • ${selectedTerm.academicYear} • ${selectedTerm.semester} • ${selectedBatch || 'Batch 1.2'}). Records are ready for Registrar review.`,
+                    message: `Super Admin uploaded and saved ${validToInsert.length} new scholarship grantees (${selectedScholarship} • ${selectedTerm.academicYear} • ${selectedTerm.semester} • ${selectedBatch || 'Batch 1.2'}).${autoMovedToForm3Count > 0 ? ` ${autoMovedToForm3Count} duplicate record(s) were automatically moved to Annex 5 – Form 3.` : ''} Records are ready for Registrar review.`,
                     type: 'success',
                     isRead: false,
                     timestamp: new Date().toISOString()
@@ -3082,18 +3279,25 @@ async function executeAutoImportPipeline(file, explicitBatch, explicitTerm, expl
                 if (window.SuperAdminNotificationService) {
                     await window.SuperAdminNotificationService.notifySubmission({
                         title: `New Grantees Masterlist Uploaded (${selectedScholarship})`,
-                        message: `Successfully uploaded and saved ${validToInsert.length} new scholarship grantees (${selectedScholarship} • ${selectedTerm.academicYear} • ${selectedTerm.semester} • ${selectedBatch || 'Batch 1.2'}).`,
+                        message: `Successfully uploaded and saved ${validToInsert.length} new scholarship grantees (${selectedScholarship} • ${selectedTerm.academicYear} • ${selectedTerm.semester} • ${selectedBatch || 'Batch 1.2'}).${autoMovedToForm3Count > 0 ? ` ${autoMovedToForm3Count} duplicate record(s) were automatically moved to Annex 5 – Form 3.` : ''}`,
                         type: 'success',
-                        metadata: { count: validToInsert.length, scholarship: selectedScholarship, academicYear: selectedTerm.academicYear, semester: selectedTerm.semester, batch: selectedBatch }
+                        metadata: { count: validToInsert.length, autoMovedToForm3Count, scholarship: selectedScholarship, academicYear: selectedTerm.academicYear, semester: selectedTerm.semester, batch: selectedBatch }
                     });
                 }
             } catch (_) { }
         } else {
-            if (conflictCount > 0 && skippedCount === 0) {
+            if (autoMovedToForm3Count > 0) {
+                const conflictDetail = conflictCount > 0 ? ` (including ${conflictCount} scholarship conflict${conflictCount > 1 ? 's' : ''})` : '';
+                if (ocrStatusText) ocrStatusText.textContent = `Completed: ${autoMovedToForm3Count} duplicate student${autoMovedToForm3Count > 1 ? 's' : ''}${conflictDetail} automatically moved to Annex 5 – Form 3 with Exists/Duplicate Reason.`;
+                if (ocrProgressBar) ocrProgressBar.style.width = '100%';
+                if (window.showToast) {
+                    window.showToast(`${autoMovedToForm3Count} duplicate student${autoMovedToForm3Count > 1 ? 's' : ''}${conflictDetail} automatically moved to Annex 5 – Form 3.`, 'check-circle');
+                }
+            } else if (conflictCount > 0 && skippedCount === 0) {
                 if (ocrStatusText) ocrStatusText.textContent = `Completed: ${conflictCount} student${conflictCount > 1 ? 's were' : ' was'} excluded due to conflicts with existing scholarship programs. 0 duplicate records created.`;
                 if (ocrProgressBar) ocrProgressBar.style.width = '100%';
                 if (window.showToast) {
-                    window.showToast(`${conflictCount} student${conflictCount > 1 ? 's were' : ' was'} excluded due to existing scholarship registrations.${dupMsg}`, 'alert-triangle');
+                    window.showToast(`${conflictCount} student${conflictCount > 1 ? 's were' : ' was'} excluded due to existing scholarship registrations.`, 'alert-triangle');
                 }
             } else if (skippedCount > 0) {
                 if (ocrStatusText) ocrStatusText.textContent = `Completed: All ${extractedRecords.length} records already exist in Student Grantees / Annex Form 2 / Master List. Flagged in red (0 duplicates saved).`;
@@ -3107,12 +3311,20 @@ async function executeAutoImportPipeline(file, explicitBatch, explicitTerm, expl
             }
         }
 
-        // Render ALL grantees for the active semester (retaining prior programs & batches) + any newly flagged duplicates/conflicts from this file
-        if (selectedTerm.academicYear) selectedAcademicYear = selectedTerm.academicYear;
-        if (selectedTerm.semester) selectedSemester = selectedTerm.semester;
+        // Render ALL grantees for the active semester (retaining prior programs & batches) + any unmoved duplicates if DB move failed
+        if (selectedTerm.academicYear) {
+            selectedAcademicYear = selectedTerm.academicYear;
+            if (headerFilterAcademicYear) headerFilterAcademicYear.value = selectedAcademicYear;
+        }
+        if (selectedTerm.semester) {
+            selectedSemester = selectedTerm.semester;
+            if (headerFilterSemester) headerFilterSemester.value = selectedSemester;
+        }
         if (selectedScholarship) selectedScholarshipProgram = selectedScholarship;
 
-        const flaggedFromUpload = (extractedRecords || []).filter(r => r.isDuplicate || r.hasScholarshipConflict);
+        const flaggedFromUpload = autoMoveToForm3Failed
+            ? (extractedRecords || []).filter(r => r.isDuplicate || r.hasScholarshipConflict)
+            : [];
         const savedForSemester = (allMasterlistRecords || []).filter(r =>
             isAcademicYearMatch(r.academicYear || r.academic_year, selectedAcademicYear) &&
             isSemesterMatch(r.semester, selectedSemester)
@@ -3155,6 +3367,8 @@ async function executeAutoImportPipeline(file, explicitBatch, explicitTerm, expl
             scholarship_type: m.scholarshipProgram || selectedScholarship
         }));
         await loadSchoolStudentsAndVerify(granteesForVerification);
+        populateScholarshipAndBatchFilters();
+        refreshFilteredAnnexViews();
 
         // Ensure all verified Form 2 students are immediately synced to Student Grantees
         if (StudentSyncService && typeof StudentSyncService.loadAndSyncStudents === 'function') {
@@ -3214,8 +3428,8 @@ function populateScholarshipAndBatchFilters() {
             programCounts.get(norm).count++;
         });
 
-        // Also include programs found in Form 2 / Form 3 / Student Exist for this semester
-        [...(verifiedForm2List || []), ...(verifiedForm3List || []), ...(studentExistList || []).filter(it => isTermMatchForExist(it, selectedAcademicYear, selectedSemester))].forEach(it => {
+        // Also include programs found in Form 2 / Form 3 for this semester
+        [...(verifiedForm2List || []), ...(verifiedForm3List || [])].forEach(it => {
             const rawProg = resolveItemScholarship(it);
             const norm = normalizeScholarshipName(rawProg);
             if (norm && !programCounts.has(norm)) {
@@ -3260,8 +3474,8 @@ function populateScholarshipAndBatchFilters() {
             batchCounts.set(clean, (batchCounts.get(clean) || 0) + 1);
         });
 
-        // Include batches present in Form 2 / Form 3 / Student Exist for this semester & program
-        [...(verifiedForm2List || []), ...(verifiedForm3List || []), ...(studentExistList || []).filter(it => isTermMatchForExist(it, selectedAcademicYear, selectedSemester))].forEach(it => {
+        // Include batches present in Form 2 / Form 3 for this semester & program
+        [...(verifiedForm2List || []), ...(verifiedForm3List || [])].forEach(it => {
             if (!isScholarshipProgramMatch(resolveItemScholarship(it), activeSch)) return;
             const clean = formatCleanBatchNumber(resolveItemBatch(it));
             if (!batchCounts.has(clean)) batchCounts.set(clean, 0);
@@ -3414,7 +3628,7 @@ function renderTable() {
         if (dupCount > 0) {
             btnMoveAllDuplicates.classList.remove('hidden');
             btnMoveAllDuplicates.style.display = 'inline-flex';
-            btnMoveAllDuplicates.innerHTML = `<i class="icon-arrow-right" style="font-size: 12px;"></i> Move All Duplicates (${dupCount}) to Student Exist`;
+            btnMoveAllDuplicates.innerHTML = `<i class="icon-arrow-right" style="font-size: 12px;"></i> Move All Duplicates (${dupCount}) to Form 3`;
         } else {
             btnMoveAllDuplicates.classList.add('hidden');
             btnMoveAllDuplicates.style.display = 'none';
@@ -3524,9 +3738,9 @@ function renderTable() {
             </td>
             <td style="padding: 6px 12px; text-align: center; white-space: nowrap;">
                 <div style="display: inline-flex; align-items: center; gap: 6px; justify-content: center;">
-                    <button type="button" class="btn-action-move" data-index="${index}" title="Move to Student Exist table"
-                        style="padding: 5px 10px; border-radius: 8px; border: 1px solid ${record.isDuplicate || record.hasScholarshipConflict ? '#fca5a5' : '#cbd5e1'}; background: ${record.isDuplicate || record.hasScholarshipConflict ? 'rgba(239, 68, 68, 0.12)' : 'rgba(241, 245, 249, 0.8)'}; color: ${record.isDuplicate || record.hasScholarshipConflict ? '#dc2626' : '#475569'}; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; transition: all 0.2s ease;">
-                        <i class="icon-arrow-right" style="font-size: 11px;"></i> Move
+                    <button type="button" class="btn-action-move" data-index="${index}" title="Move to Annex 5 – Form 3 table"
+                        style="padding: 5px 10px; border-radius: 8px; border: 1px solid ${record.isDuplicate || record.hasScholarshipConflict ? '#fca5a5' : 'rgba(245, 158, 11, 0.35)'}; background: ${record.isDuplicate || record.hasScholarshipConflict ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.1)'}; color: ${record.isDuplicate || record.hasScholarshipConflict ? '#dc2626' : '#D97706'}; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; transition: all 0.2s ease;">
+                        <i class="icon-arrow-right" style="font-size: 11px;"></i> Form 3
                     </button>
                     <button type="button" class="btn-action-delete" data-index="${index}" title="Delete record from masterlist"
                         style="padding: 5px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: rgba(241, 245, 249, 0.8); color: #64748b; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; transition: all 0.2s ease;">
@@ -3538,11 +3752,11 @@ function renderTable() {
         extractedTableBody.appendChild(tr);
     });
 
-    // Wire listeners for Move & Delete actions
+    // Wire listeners for Move to Form 3 & Delete actions
     extractedTableBody.querySelectorAll('.btn-action-move').forEach(btn => {
         btn.addEventListener('click', (e) => {
             const idx = parseInt(e.currentTarget.getAttribute('data-index'), 10);
-            moveRecordToStudentExist(idx);
+            moveMasterlistRecordToForm3(idx);
         });
     });
 
@@ -5394,29 +5608,24 @@ function resolveSuperAdminReviewItem(reviewIndex, targetForm, specialReason = 'N
 function updateAnnexKPIs() {
     const f2Count = getFilteredForm2List(verifiedForm2List).length;
     const f3Count = getFilteredForm3List(verifiedForm3List).length;
-    const existCount = getFilteredStudentExistList(studentExistList).length;
     const revCount = needsReviewList.length;
     const totalBilling = f2Count * 10000;
 
     const b2 = document.getElementById('sa-badge-form2-count');
     const b3 = document.getElementById('sa-badge-form3-count');
-    const bExist = document.getElementById('sa-badge-exist-count');
     const bRev = document.getElementById('sa-badge-review-count');
 
     if (b2) b2.textContent = f2Count;
     if (b3) b3.textContent = f3Count;
-    if (bExist) bExist.textContent = existCount;
     if (bRev) bRev.textContent = revCount;
 
     const countF2 = document.getElementById('sa-stat-form2-count');
     const amtF2 = document.getElementById('sa-stat-form2-amount');
     const countF3 = document.getElementById('sa-stat-form3-count');
-    const countExist = document.getElementById('sa-stat-exist-count');
 
     if (countF2) countF2.textContent = `${f2Count} Enrolled Grantees`;
     if (amtF2) amtF2.textContent = `\u20B1${totalBilling.toLocaleString('en-US', { minimumFractionDigits: 2 })} Total Billing`;
     if (countF3) countF3.textContent = `${f3Count} Not Included`;
-    if (countExist) countExist.textContent = `${existCount} Duplicate Grantee${existCount === 1 ? '' : 's'}`;
 }
 
 function renderAnnexForm2Table(items) {
@@ -5538,7 +5747,7 @@ function renderAnnexForm3Table(items) {
 
         // Specialized badge styling for all CHED Form 3 special status reasons
         let badgeStyle = 'background: rgba(245,158,11,0.12); color: #D97706; border: 1px solid rgba(245,158,11,0.25);';
-        if (reason === 'Dropped' || reason === 'Waived') {
+        if (reason === 'Dropped' || reason === 'Waived' || /duplicate|conflict|already|exist/i.test(reason)) {
             badgeStyle = 'background: rgba(244,67,54,0.12); color: #D32F2F; border: 1px solid rgba(244,67,54,0.25);';
         } else if (reason === 'Graduated') {
             badgeStyle = 'background: rgba(46,125,50,0.12); color: #2E7D32; border: 1px solid rgba(46,125,50,0.25);';
@@ -5727,15 +5936,13 @@ function activateSATab(activeBtn, activePane) {
     const btn2 = document.getElementById('sa-tab-btn-form2') || saTabBtn2;
     const btn3 = document.getElementById('sa-tab-btn-form3') || saTabBtn3;
     const btnRev = document.getElementById('sa-tab-btn-review') || saTabBtnRev;
-    const btnExist = document.getElementById('sa-tab-btn-exist') || saTabBtnExist;
 
     const pane2 = document.getElementById('sa-tab-pane-form2') || saTabPane2;
     const pane3 = document.getElementById('sa-tab-pane-form3') || saTabPane3;
     const paneRev = document.getElementById('sa-tab-pane-review') || saTabPaneRev;
-    const paneExist = document.getElementById('sa-tab-pane-exist') || saTabPaneExist;
 
-    [btn2, btn3, btnRev, btnExist].forEach(b => b && b.classList.remove('active'));
-    [pane2, pane3, paneRev, paneExist].forEach(p => p && (p.style.display = 'none'));
+    [btn2, btn3, btnRev].forEach(b => b && b.classList.remove('active'));
+    [pane2, pane3, paneRev].forEach(p => p && (p.style.display = 'none'));
 
     if (activeBtn) activeBtn.classList.add('active');
     if (activePane) activePane.style.display = 'block';
@@ -5745,14 +5952,12 @@ function focusAnnexFormsSection(tabName = 'form2', { scroll = true, highlight = 
     const btnMap = {
         'form2': document.getElementById('sa-tab-btn-form2'),
         'form3': document.getElementById('sa-tab-btn-form3'),
-        'review': document.getElementById('sa-tab-btn-review'),
-        'exist': document.getElementById('sa-tab-btn-exist')
+        'review': document.getElementById('sa-tab-btn-review')
     };
     const paneMap = {
         'form2': document.getElementById('sa-tab-pane-form2'),
         'form3': document.getElementById('sa-tab-pane-form3'),
-        'review': document.getElementById('sa-tab-pane-review'),
-        'exist': document.getElementById('sa-tab-pane-exist')
+        'review': document.getElementById('sa-tab-pane-review')
     };
 
     const resolvedKey = (btnMap[tabName] && paneMap[tabName]) ? tabName : 'form2';
@@ -6064,21 +6269,8 @@ export function initMasterlistImport() {
     countMasterlistDuplicates = document.getElementById('count-masterlist-duplicates');
     btnMoveAllDuplicates = document.getElementById('btn-move-all-duplicates');
     if (btnMoveAllDuplicates) {
-        btnMoveAllDuplicates.addEventListener('click', moveAllDuplicatesToStudentExist);
+        btnMoveAllDuplicates.addEventListener('click', moveAllDuplicatesToForm3);
     }
-
-    // Student Exist Elements (Step 3 Dual Container)
-    saTabBtnExist = document.getElementById('sa-tab-btn-exist');
-    saBadgeExistCount = document.getElementById('sa-badge-exist-count');
-    saStatExistCount = document.getElementById('sa-stat-exist-count');
-    saSearchExist = document.getElementById('sa-search-exist');
-    saTbodyExist = document.getElementById('sa-tbody-exist');
-    saBtnExportExist = document.getElementById('sa-btn-export-exist-top');
-    saBtnClearExist = document.getElementById('sa-btn-clear-exist');
-
-    // Initial load of Student Exist data
-    studentExistList = loadStudentExistList(selectedAcademicYear, selectedSemester);
-    renderStudentExistTable();
 
     // Target Scholarship Elements (Required before import)
     selectImportScholarship = document.getElementById('select-import-scholarship');
@@ -6472,7 +6664,6 @@ export function initMasterlistImport() {
     saTabPane2 = document.getElementById('sa-tab-pane-form2');
     saTabPane3 = document.getElementById('sa-tab-pane-form3');
     saTabPaneRev = document.getElementById('sa-tab-pane-review');
-    saTabPaneExist = document.getElementById('sa-tab-pane-exist');
 
     // Apply requested Annex Form 2 / Form 3 tab & scroll focus from notification navigation
     let pendingAnnexTabFocus = null;
@@ -6518,9 +6709,8 @@ export function initMasterlistImport() {
         const termChanged = (newAY !== undefined && newAY !== selectedAcademicYear) ||
                             (newSem !== undefined && newSem !== selectedSemester);
 
-        // Before updating selectedAcademicYear and selectedSemester, save current term's Student Exist data and Program/Batch filters
+        // Before updating selectedAcademicYear and selectedSemester, save current term's Program/Batch filters
         if (termChanged && selectedAcademicYear && selectedSemester) {
-            saveStudentExistList(selectedAcademicYear, selectedSemester);
             saveTermFilters(selectedAcademicYear, selectedSemester, getActiveScholarshipFilter(), getActiveBatchFilter());
         }
 
@@ -6797,10 +6987,6 @@ export function initMasterlistImport() {
                 semester: sem,
                 fallbackToLatest: false
             });
-
-            // Load and render Student Exist table for the active term
-            studentExistList = loadStudentExistList(ay, sem);
-            renderStudentExistTable();
 
             if (dbSync && dbSync.fromDb && ((dbSync.form2List && dbSync.form2List.length > 0) || (dbSync.form3List && dbSync.form3List.length > 0))) {
                 verifiedForm2List = (dbSync.form2List || []).filter(item => {
@@ -7254,10 +7440,44 @@ export function initMasterlistImport() {
                 const existingGranteeMatch = findExistingGranteeMatch(cand, sgPool, f2Pool);
                 if (existingGranteeMatch) {
                     const regSchNorm = normalizeScholarshipName(existingGranteeMatch.scholarship);
-                    if (regSchNorm && normTargetSch && regSchNorm !== normTargetSch) {
-                        showAddGranteeError(`Scholarship conflict: ${fullNameFormatted} is already registered under ${existingGranteeMatch.scholarship} (${existingGranteeMatch.sourceLabel}).`);
+                    const isConflict = Boolean(regSchNorm && normTargetSch && regSchNorm !== normTargetSch);
+                    const dupReason = isConflict
+                        ? `Already registered under ${existingGranteeMatch.scholarship}`
+                        : `Already exists in ${existingGranteeMatch.sourceLabel} (${existingGranteeMatch.batch})`;
+
+                    btnConfirmAddGrantee.innerHTML = '<i class="icon-loader" style="animation: spin 1s linear infinite;"></i> Moving to Form 3...';
+                    const dupRec = {
+                        studentId,
+                        firstName,
+                        middleName,
+                        lastName,
+                        name: fullNameFormatted,
+                        batch: batchDisplay,
+                        scholarshipProgram: scholarship,
+                        academicYear: ay,
+                        semester: sem,
+                        isDuplicate: true,
+                        hasScholarshipConflict: isConflict,
+                        existingScholarship: isConflict ? existingGranteeMatch.scholarship : '',
+                        conflictReason: isConflict ? dupReason : '',
+                        duplicateReason: dupReason
+                    };
+                    const autoRes = await autoMoveDuplicatesToForm3([dupRec], {
+                        academicYear: ay,
+                        semester: sem,
+                        scholarshipProgram: scholarship,
+                        batch: batchDisplay,
+                        sourceLabel: 'Manual Add Grantee'
+                    });
+                    if (autoRes && !autoRes.error) {
+                        closeAddGranteeModal();
+                        populateScholarshipAndBatchFilters();
+                        refreshFilteredAnnexViews();
+                        if (window.showToast) {
+                            window.showToast(`Duplicate detected (${dupReason}) — automatically moved ${fullNameFormatted} to Annex 5 – Form 3.`, 'check-circle');
+                        }
                     } else {
-                        showAddGranteeError(`${fullNameFormatted} already exists in ${existingGranteeMatch.sourceLabel} (${existingGranteeMatch.batch}).`);
+                        showAddGranteeError(`Duplicate detected (${dupReason}), but failed to move to Annex 5 – Form 3.`);
                     }
                     return;
                 }
@@ -7268,9 +7488,41 @@ export function initMasterlistImport() {
                     areNamesMatching(cand, getComparableName(m))
                 );
                 if (existingInTerm) {
-                    const existSch = existingInTerm.scholarshipProgram || 'CHED TES';
                     const existBatch = formatBatchDisplay(existingInTerm.batch || '1.2');
-                    showAddGranteeError(`${fullNameFormatted} already exists in ${ay} • ${sem} (${existSch} • ${existBatch}).`);
+                    const dupReason = `Already exists in Master List (${existBatch})`;
+
+                    btnConfirmAddGrantee.innerHTML = '<i class="icon-loader" style="animation: spin 1s linear infinite;"></i> Moving to Form 3...';
+                    const dupRec = {
+                        studentId,
+                        firstName,
+                        middleName,
+                        lastName,
+                        name: fullNameFormatted,
+                        batch: batchDisplay,
+                        scholarshipProgram: scholarship,
+                        academicYear: ay,
+                        semester: sem,
+                        isDuplicate: true,
+                        hasScholarshipConflict: false,
+                        duplicateReason: dupReason
+                    };
+                    const autoRes = await autoMoveDuplicatesToForm3([dupRec], {
+                        academicYear: ay,
+                        semester: sem,
+                        scholarshipProgram: scholarship,
+                        batch: batchDisplay,
+                        sourceLabel: 'Manual Add Grantee'
+                    });
+                    if (autoRes && !autoRes.error) {
+                        closeAddGranteeModal();
+                        populateScholarshipAndBatchFilters();
+                        refreshFilteredAnnexViews();
+                        if (window.showToast) {
+                            window.showToast(`Duplicate detected (${dupReason}) — automatically moved ${fullNameFormatted} to Annex 5 – Form 3.`, 'check-circle');
+                        }
+                    } else {
+                        showAddGranteeError(`Duplicate detected (${dupReason}), but failed to move to Annex 5 – Form 3.`);
+                    }
                     return;
                 }
 
@@ -7492,19 +7744,7 @@ export function initMasterlistImport() {
     // Annex Tab Switching
     if (saTabBtn2) saTabBtn2.addEventListener('click', () => activateSATab(saTabBtn2, saTabPane2));
     if (saTabBtn3) saTabBtn3.addEventListener('click', () => activateSATab(saTabBtn3, saTabPane3));
-    if (saTabBtnExist) saTabBtnExist.addEventListener('click', () => activateSATab(saTabBtnExist, saTabPaneExist));
     if (saTabBtnRev) saTabBtnRev.addEventListener('click', () => activateSATab(saTabBtnRev, saTabPaneRev));
-
-    // Student Exist search, export, and clear listeners
-    if (saSearchExist) {
-        saSearchExist.addEventListener('input', (e) => renderStudentExistTable(e.target.value));
-    }
-    if (saBtnExportExist) {
-        saBtnExportExist.addEventListener('click', exportStudentExistToExcel);
-    }
-    if (saBtnClearExist) {
-        saBtnClearExist.addEventListener('click', clearStudentExistList);
-    }
 
     // Helper: Universal Blob download with FileSaver / Anchor tag fallback
     function downloadBlob(blob, filename) {
@@ -7802,7 +8042,9 @@ export function initMasterlistImport() {
             const filtered = verifiedForm3List.filter(item => {
                 const name = (item.matchedStudent?.fullName || item.grantee.name || '').toLowerCase();
                 const id = (item.matchedStudent?.studentId || item.grantee.student_id || '').toLowerCase();
-                return !q || name.includes(q) || id.includes(q);
+                const reason = (item.specialStatusReason || '').toLowerCase();
+                const remarks = (item.remarks || '').toLowerCase();
+                return !q || name.includes(q) || id.includes(q) || reason.includes(q) || remarks.includes(q);
             });
             renderAnnexForm3Table(filtered);
         });

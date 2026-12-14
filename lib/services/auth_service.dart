@@ -3255,8 +3255,9 @@ class AuthService {
   // Update student profile data safely against the exact student_grantees & school_students schema
   Future<void> updateStudentProfile(
     String uid,
-    Map<String, dynamic> updates,
-  ) async {
+    Map<String, dynamic> updates, {
+    bool notifyProfileUpdate = true,
+  }) async {
     final dbPayload = Map<String, dynamic>.from(updates);
 
     // Locate the student's existing row first (by uid, or fallback by Auth studentId/email)
@@ -3716,27 +3717,29 @@ class AuthService {
     ], 'Student');
 
     // 4. Notify Super Admin system and student directly via real-time notification
-    try {
-      await _supabase.from('notifications').insert([
-        {
-          'studentId': 'superadmin',
-          'title': 'Student Profile Updated',
-          'message': '$studentDisplayName updated their profile information.',
-          'type': 'info',
-          'isRead': false,
-          'timestamp': DateTime.now().toIso8601String(),
-        }
-      ]);
-    } catch (_) {}
+    if (notifyProfileUpdate) {
+      try {
+        await _supabase.from('notifications').insert([
+          {
+            'studentId': 'superadmin',
+            'title': 'Student Profile Updated',
+            'message': '$studentDisplayName updated their profile information.',
+            'type': 'info',
+            'isRead': false,
+            'timestamp': DateTime.now().toUtc().toIso8601String(),
+          }
+        ]);
+      } catch (_) {}
 
-    try {
-      await _notificationService.sendNotification(
-        studentId: uid,
-        title: 'Profile Updated',
-        message: 'Your profile changes have been saved successfully.',
-        type: 'success',
-      );
-    } catch (_) {}
+      try {
+        await _notificationService.sendNotification(
+          studentId: uid,
+          title: 'Profile Updated',
+          message: 'Your profile changes have been saved successfully.',
+          type: 'success',
+        );
+      } catch (_) {}
+    }
 
     // 5. Automatically clear any existing missing requirements notice for this student
     try {
@@ -3744,12 +3747,14 @@ class AuthService {
     } catch (_) {}
 
     // 6. Log Activity in System Audit Log
-    await _auditService.logActivity(
-      action: 'Updated profile information',
-      userName: studentDisplayName,
-      role: 'Student',
-      studentId: studentNo.isNotEmpty ? studentNo : null,
-    );
+    if (notifyProfileUpdate) {
+      await _auditService.logActivity(
+        action: 'Updated profile information',
+        userName: studentDisplayName,
+        role: 'Student',
+        studentId: studentNo.isNotEmpty ? studentNo : null,
+      );
+    }
   }
 
   // Get stream of all students for Admin

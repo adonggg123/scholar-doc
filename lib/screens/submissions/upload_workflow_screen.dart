@@ -2434,8 +2434,24 @@ class _UploadWorkflowScreenState extends State<UploadWorkflowScreen> {
 
           documents['saNumber'] = effectiveSa;
           documents['sa_number'] = effectiveSa;
-          documents['saVerificationStatus'] = 'Pending';
-          documents['idValidationStatus'] = 'Pending';
+          documents['saVerificationStatus'] = 'Verified';
+          documents['sa_verification_status'] = 'Verified';
+          documents['idValidationStatus'] = 'Verified';
+          documents['id_validation_status'] = 'Verified';
+          documents['corValidationStatus'] = 'Verified';
+          documents['cor_validation_status'] = 'Verified';
+          documents['saAdminConfirmed'] = false;
+          documents['sa_admin_confirmed'] = false;
+          documents['saConfirmedAt'] = null;
+          documents['sa_confirmed_at'] = null;
+          documents['saConfirmedBy'] = null;
+          documents['sa_confirmed_by'] = null;
+          documents['idAdminConfirmed'] = false;
+          documents['id_admin_confirmed'] = false;
+          documents['idConfirmedAt'] = null;
+          documents['id_confirmed_at'] = null;
+          documents['idConfirmedBy'] = null;
+          documents['id_confirmed_by'] = null;
           if (_stickerAcademicYear != null) {
             documents['academicYear'] = _stickerAcademicYear;
             documents['academic_year'] = _stickerAcademicYear;
@@ -2483,11 +2499,13 @@ class _UploadWorkflowScreenState extends State<UploadWorkflowScreen> {
           }
 
           final Map<String, dynamic> studentPayload = {
-            'status': 'Pending',
+            'status': 'Verified',
             'saNumber': effectiveSa,
             'sa_number': effectiveSa,
-            'saVerificationStatus': 'Pending',
-            'sa_verification_status': 'Pending',
+            'saVerificationStatus': 'Verified',
+            'sa_verification_status': 'Verified',
+            'idValidationStatus': 'Verified',
+            'id_validation_status': 'Verified',
             'submissionPdfUrl': _submissionPdfUrl,
             'submission_pdf_url': _submissionPdfUrl,
             'submissionPdfName': _pdfFileName,
@@ -2552,35 +2570,35 @@ class _UploadWorkflowScreenState extends State<UploadWorkflowScreen> {
             studentPayload['cor_submitted_at'] = DateTime.now().toUtc().toIso8601String();
           }
 
-          await _authService.updateStudentProfile(user.id, studentPayload);
+          await _authService.updateStudentProfile(
+            user.id,
+            studentPayload,
+            notifyProfileUpdate: false,
+          );
 
           final notificationService = NotificationService();
           await notificationService.sendNotification(
             studentId: user.id,
-            title: 'Documents Submitted',
-            message: 'Your scholarship documents have been submitted successfully. Please wait for admin verification.',
+            title: 'Documents Verified & Submitted',
+            message: 'Your scholarship documents have been automatically verified and recorded for admin confirmation.',
             type: 'success',
           );
+          final String termLabel = (_stickerAcademicYear != null &&
+                  _stickerAcademicYear!.trim().isNotEmpty &&
+                  _stickerSemester != null &&
+                  _stickerSemester!.trim().isNotEmpty)
+              ? 'AY ${_stickerAcademicYear!.trim()} • ${_stickerSemester!.trim()}'
+              : _activeTerm.displayString;
+          final String studentTag = (studentId.trim().isNotEmpty &&
+                  studentId.trim() != 'Unknown ID')
+              ? ' (${studentId.trim()})'
+              : '';
           await notificationService.sendNotification(
             studentId: 'superadmin',
-            title: 'SA Number Submitted',
-            message: 'Student $fullName has submitted SA Number for verification.',
+            title: 'New Submission: Student Requirement Uploaded',
+            message: '$fullName$studentTag uploaded scholarship requirements for $termLabel.',
             type: 'info',
           );
-          await notificationService.sendNotification(
-            studentId: 'superadmin',
-            title: 'ID Validation Submitted',
-            message: 'Student $fullName has uploaded ID documents for validation.',
-            type: 'info',
-          );
-          if (_corUrl != null) {
-            await notificationService.sendNotification(
-              studentId: 'superadmin',
-              title: 'Certificate of Registration (COR) Uploaded',
-              message: 'Student $fullName has uploaded Certificate of Registration (COR) for validation.',
-              type: 'info',
-            );
-          }
 
           await _auditService.logActivity(
             action: _corUrl != null

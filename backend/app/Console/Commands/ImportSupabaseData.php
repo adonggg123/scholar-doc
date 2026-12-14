@@ -37,8 +37,6 @@ class ImportSupabaseData extends Command
             'student_grantees',
             'school_students',
             'new_grantees_masterlist',
-            'scholar_masterlist',
-            'non_qualified_masterlist',
             'annex_form_2',
             'annex_form_3',
             'announcements',
